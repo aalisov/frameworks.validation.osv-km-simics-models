@@ -1,0 +1,20 @@
+# Guest staging for DFD Phase 1
+
+Copy into the OSBV guest (before image rebuild), then:
+
+```bash
+# On build host (example):
+scp km-simics-dfd.dts sample-dfd-regstress-km.cfg dfd-pio.reglist root@GUEST:/tmp/
+
+# On guest:
+cpp -nostdinc -C -undef -x assembler-with-cpp /tmp/km-simics-dfd.dts > /tmp/km-simics-dfd.dts.tmp
+dtc -O dtb -o /usr/share/socfpga/dtbo/km-simics-dfd.dtbo /tmp/km-simics-dfd.dts.tmp
+cp /tmp/sample-dfd-regstress-km.cfg /tmp/dfd-pio.reglist /usr/share/supersmasher/
+
+osvloaddtoverlay km-simics-dfd
+osv-query -gv | grep km-dfd
+supersmasher -c /usr/share/supersmasher/sample-dfd-regstress-km.cfg
+```
+
+Packaged permanently via `km-pve-hps-content` (cfg/reglist/dtbo) and
+`fpga-sut-hps` (`test_configs/km/regstress/dfd.reglist`, `dtbo/km-simics-dfd.dts`).

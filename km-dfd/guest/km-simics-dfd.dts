@@ -1,0 +1,43 @@
+/dts-v1/;
+/plugin/;
+
+/*
+ * KM Simics DFD Phase 1 PIO banks (H2F / LWH2F).
+ *
+ * H2F  km-dfd@40001000     0x40001000 / 0x1000
+ * LWH2F km-dfd-lwh2f@20001000  0x20001000 / 0x1000  (optional doorbell alias)
+ *
+ * Guest:
+ *   osvloaddtoverlay km-simics-dfd
+ *   osv-query -gv | grep km-dfd
+ *   supersmasher -c /usr/share/supersmasher/sample-dfd-regstress-km.cfg -t 10
+ *
+ * Note: km-simics-vsip memsink tgt @0x40000000/0x4000 overlaps the H2F DFD
+ * window physically; both overlays may be loaded. Prefer this overlay alone
+ * for a clean DFD PIO smoke.
+ */
+
+&{/chosen} {
+	overlays {
+		lwfpga-bridge = "KM Simics DFD";
+	};
+};
+
+&{/soc@0} {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	km-dfd@40001000 {
+		compatible = "osbv-km-dfd";
+		device_type = "km-dfd";
+		reg = <0x40001000 0x1000>;
+		status = "okay";
+	};
+
+	km-dfd-lwh2f@20001000 {
+		compatible = "osbv-km-dfd";
+		device_type = "km-dfd-lwh2f";
+		reg = <0x20001000 0x1000>;
+		status = "okay";
+	};
+};

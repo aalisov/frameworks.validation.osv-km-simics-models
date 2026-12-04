@@ -5,6 +5,9 @@ Standalone Simics 7 device models for Kinneloa Mesa (`agilex72-universal`) OSBV 
 **Interconnect / AXI modeling:** see [`docs/KM-SIMICS-AXI.md`](docs/KM-SIMICS-AXI.md)
 (memory-mapped NOC graph — not wire-level AXI4 channels).
 
+**DFD Phase 1 PIO:** see [`docs/KM-SIMICS-DFD.md`](docs/KM-SIMICS-DFD.md)
+(`km-dfd` @ `0x40001000` / `0x20001000`; guest `sample-dfd-regstress-km.cfg`).
+
 **USB31 gadget Phase 4 (Variant S USBIP):** see [`docs/KM-SIMICS-USBIP.md`](docs/KM-SIMICS-USBIP.md)
 — `./scripts/run-osbv-smp-usb31-usbip.sh` + host `scripts/host/km-usbip-attach.sh`
 (bridge **model** still a product dependency).
@@ -17,6 +20,7 @@ Standalone Simics 7 device models for Kinneloa Mesa (`agilex72-universal`) OSBV 
 |--------|-------------|
 | `vsip-memsrc/` | VSIP memory traffic generator (mem_source functional model). CPU MMIO @ `0xF9000000`. |
 | `vsip-memsink/` | VSIP memory traffic checker (mem_sink). Control @ `0xF9040000`, H2F tgt @ `0xC0000000`. |
+| `km-dfd/` | KM DFD Phase 1 PIO banks. H2F MMIO @ `0x40001000`, LWH2F MMIO @ `0x20001000`. |
 | `p3t1755/` | NXP P3T1755 I3C temperature sensor (OSBV `i3cdev` / DT `236152A0090`). |
 
 Each module ships **`board_hooks.py`** — the supported way to instantiate and wire devices onto a KM board component.
@@ -39,7 +43,7 @@ cd frameworks.validation.osv-km-simics-models
 The script:
 
 1. Copies `km-hps-files/` → project root + `scripts/` (env, stage, run, fetch)
-2. Symlinks (or `--copy`) `vsip-memsrc`, `vsip-memsink`, and `p3t1755` into `PROJECT/modules/`
+2. Symlinks (or `--copy`) `vsip-memsrc`, `vsip-memsink`, `km-dfd`, and `p3t1755` into `PROJECT/modules/`
 3. Sources `set_simics_env_main.sh` and builds the modules (`make`)
 
 Useful flags: `--force`, `--copy`, `--no-build`, `--scripts-only`, `--models-only`, `--env-script FILE`.
@@ -65,6 +69,7 @@ cd ~/km-hps
 source ./set_simics_env_main.sh
 ln -sfn /path/to/frameworks.validation.osv-km-simics-models/vsip-memsrc modules/vsip-memsrc
 ln -sfn /path/to/frameworks.validation.osv-km-simics-models/vsip-memsink modules/vsip-memsink
+ln -sfn /path/to/frameworks.validation.osv-km-simics-models/km-dfd modules/km-dfd
 ln -sfn /path/to/frameworks.validation.osv-km-simics-models/p3t1755 modules/p3t1755
 make
 ```
@@ -89,12 +94,15 @@ Manual equivalent (if you already imported the board module):
 # add_objects()
 from simmod.vsip_memsrc.board_hooks import add_vsip_memsrc
 from simmod.vsip_memsink.board_hooks import add_vsip_memsink
+from simmod.km_dfd.board_hooks import add_km_dfd
 from simmod.p3t1755.board_hooks import add_p3t1755, connect_p3t1755
 
 if self.create_vsip_memsrc.val:
     add_vsip_memsrc(self, base=self.vsip_memsrc_base.val)
 if self.create_vsip_memsink.val:
     add_vsip_memsink(self)
+if self.create_km_dfd.val:
+    add_km_dfd(self)
 
 add_p3t1755(self)
 connect_p3t1755(self, i3c_bus_dev_slot="i3c_bus[0].dev_slot[4]")
@@ -102,11 +110,14 @@ connect_p3t1755(self, i3c_bus_dev_slot="i3c_bus[0].dev_slot[4]")
 # component.post_instantiate()
 from simmod.vsip_memsrc.board_hooks import wire_vsip_memsrc
 from simmod.vsip_memsink.board_hooks import wire_vsip_memsink
+from simmod.km_dfd.board_hooks import wire_km_dfd
 
 if self._up.create_vsip_memsrc.val:
     wire_vsip_memsrc(self._up, base=self._up.vsip_memsrc_base.val)
 if self._up.create_vsip_memsink.val:
     wire_vsip_memsink(self._up)
+if self._up.create_km_dfd.val:
+    wire_km_dfd(self._up)
 ```
 
 `wire_vsip_memsrc` does both:

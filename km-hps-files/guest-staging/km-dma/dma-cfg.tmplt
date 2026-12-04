@@ -1,0 +1,72 @@
+global : {
+	#debug = "on"; # Log debug. Default: "off"
+};
+targets : {
+	// Allocation are rounded up to a page boundary
+     src0 = "DMASIZE@SRC_ID+OFFSET_S0";
+#DISABLE1    src1 = "DMASIZE@SRC_ID+OFFSET_S1";
+#DISABLE2    src2 = "DMASIZE@SRC_ID+OFFSET_S2";
+#DISABLE3    src3 = "DMASIZE@SRC_ID+OFFSET_S3";
+#DISABLE4    src4 = "DMASIZE@SRC_ID+OFFSET_S4";
+#DISABLE5    src5 = "DMASIZE@SRC_ID+OFFSET_S5";
+#DISABLE6    src6 = "DMASIZE@SRC_ID+OFFSET_S6";
+#DISABLE7    src7 = "DMASIZE@SRC_ID+OFFSET_S7";
+     dst0 = "DMASIZE@DST_ID+OFFSET_D0";
+#DISABLE1    dst1 = "DMASIZE@DST_ID+OFFSET_D1";
+#DISABLE2    dst2 = "DMASIZE@DST_ID+OFFSET_D2";
+#DISABLE3    dst3 = "DMASIZE@DST_ID+OFFSET_D3";
+#DISABLE4    dst4 = "DMASIZE@DST_ID+OFFSET_D4";
+#DISABLE5    dst5 = "DMASIZE@DST_ID+OFFSET_D5";
+#DISABLE6    dst6 = "DMASIZE@DST_ID+OFFSET_D6";
+#DISABLE7    dst7 = "DMASIZE@DST_ID+OFFSET_D7";
+};
+threads : (
+	{
+		srctarget = "src0";
+		dsttarget = "dst0";
+		dmachan = "DMADEV0";
+		thread = "dma-stress";
+	}
+#DISABLE1    ,{
+#DISABLE1		srctarget = "src1";
+#DISABLE1		dsttarget = "dst1";
+#DISABLE1		dmachan = "DMADEV1";
+#DISABLE1		thread = "dma-stress";
+#DISABLE1    }
+#DISABLE2    ,{
+#DISABLE2		srctarget = "src2";
+#DISABLE2		dsttarget = "dst2";
+#DISABLE2		dmachan = "DMADEV2";
+#DISABLE2		thread = "dma-stress";
+#DISABLE2    }
+#DISABLE3    ,{
+#DISABLE3		srctarget = "src3";
+#DISABLE3		dsttarget = "dst3";
+#DISABLE3		dmachan = "DMADEV3";
+#DISABLE3		thread = "dma-stress";
+#DISABLE3	}
+#DISABLE4    ,{
+#DISABLE4		srctarget = "src4";
+#DISABLE4		dsttarget = "dst4";
+#DISABLE4		dmachan = "DMADEV4";
+#DISABLE4		thread = "dma-stress";
+#DISABLE4	}
+#DISABLE5    ,{
+#DISABLE5		srctarget = "src5";
+#DISABLE5		dsttarget = "dst5";
+#DISABLE5		dmachan = "DMADEV5";
+#DISABLE5		thread = "dma-stress";
+#DISABLE5	}
+#DISABLE6    ,{
+#DISABLE6		srctarget = "src6";
+#DISABLE6		dsttarget = "dst6";
+#DISABLE6		dmachan = "DMADEV6";
+#DISABLE6		thread = "dma-stress";
+#DISABLE6	}
+#DISABLE7    ,{
+#DISABLE7		srctarget = "src7";
+#DISABLE7		dsttarget = "dst7";
+#DISABLE7		dmachan = "DMADEV7";
+#DISABLE7		thread = "dma-stress";
+#DISABLE7 }
+)

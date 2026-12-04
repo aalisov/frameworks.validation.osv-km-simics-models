@@ -20,7 +20,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODULES=(vsip-memsrc vsip-memsink p3t1755)
+MODULES=(vsip-memsrc vsip-memsink km-dfd p3t1755)
 HPS_FILES="$REPO_ROOT/km-hps-files"
 
 PROJECT="${SIMICS_PROJECT:-$HOME/km-hps}"
@@ -225,7 +225,7 @@ if [[ $DO_MODELS -eq 1 ]]; then
   done
 fi
 
-# Import + patch km-universal-board-comp so VSIP/P3T1755 are instantiated.
+# Import + patch km-universal-board-comp so VSIP/KM-DFD/P3T1755 are instantiated.
 # Stock intel-fpga_main board does not create vsip_memsrc_0.
 install_board_with_vsip() {
   local board_dir="$PROJECT/modules/km-universal-board-comp"
@@ -255,6 +255,95 @@ install_board_with_vsip() {
 
   [[ -n "$src" ]] || die "cannot find stock km-universal-board-comp under SIMICS_FPGA_ROOT/platforms (set env first)"
 
+  install_km_dfd_hooks_python() {
+    python3 - "$board_py" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+
+if "create_km_dfd" in text and "wire_km_dfd" in text and '"km_dfd_0"' in text:
+    print("OK  board already has KM DFD hooks")
+    raise SystemExit(0)
+
+attr_marker = """    ########################################################################
+    # Component methods
+"""
+attr_block = """
+    class create_km_dfd(
+        SimpleConfigAttribute(True, "b", simics.Sim_Attr_Optional)
+    ):
+        \"\"\"Instantiate KM DFD PIO banks on H2F/LWH2F.\"\"\"
+
+    class km_dfd_h2f_base(
+        SimpleConfigAttribute(0x40001000, "i", simics.Sim_Attr_Optional)
+    ):
+        \"\"\"Base address for KM DFD H2F PIOs.\"\"\"
+
+    class km_dfd_h2f_size(
+        SimpleConfigAttribute(0x1000, "i", simics.Sim_Attr_Optional)
+    ):
+        \"\"\"Mapped size for KM DFD H2F PIOs.\"\"\"
+
+    class km_dfd_lwh2f_base(
+        SimpleConfigAttribute(0x20001000, "i", simics.Sim_Attr_Optional)
+    ):
+        \"\"\"Base address for KM DFD LWH2F PIOs.\"\"\"
+
+    class km_dfd_lwh2f_size(
+        SimpleConfigAttribute(0x1000, "i", simics.Sim_Attr_Optional)
+    ):
+        \"\"\"Mapped size for KM DFD LWH2F PIOs.\"\"\"
+
+"""
+
+add_marker = """        # Minimal P3T1755-compatible temp sensor (I3C0)
+"""
+add_block = """        if self.create_km_dfd.val:
+            self.add_component(
+                "km_dfd_0",
+                "km_dfd_comp",
+                [
+                    ["h2f_base", self.km_dfd_h2f_base.val],
+                    ["h2f_size", self.km_dfd_h2f_size.val],
+                    ["lwh2f_base", self.km_dfd_lwh2f_base.val],
+                    ["lwh2f_size", self.km_dfd_lwh2f_size.val],
+                ],
+            )
+
+"""
+
+wire_marker = """            if self._up.create_fpga_rams.val:
+"""
+wire_block = """            if self._up.create_km_dfd.val:
+                from simmod.km_dfd.board_hooks import wire_km_dfd
+
+                wire_km_dfd(
+                    self._up,
+                    h2f_base=self._up.km_dfd_h2f_base.val,
+                    h2f_size=self._up.km_dfd_h2f_size.val,
+                    lwh2f_base=self._up.km_dfd_lwh2f_base.val,
+                    lwh2f_size=self._up.km_dfd_lwh2f_size.val,
+                )
+
+"""
+
+for marker, block in (
+    (attr_marker, attr_block + attr_marker),
+    (add_marker, add_block + add_marker),
+    (wire_marker, wire_block + wire_marker),
+):
+    if marker not in text:
+        raise SystemExit(f"missing marker for KM DFD board hook injection: {marker!r}")
+    if block.strip() not in text:
+        text = text.replace(marker, block, 1)
+
+path.write_text(text)
+print("Board: KM DFD hooks injected")
+PY
+  }
+
   info ""
   info "Installing km-universal-board-comp from $src"
   mkdir -p "$board_dir"
@@ -281,8 +370,9 @@ install_board_with_vsip() {
   if [[ -f "$board_py" && $FORCE -eq 0 ]] \
        && grep -q 'create_vsip_memsrc' "$board_py" 2>/dev/null \
        && grep -q 'create_vsip_memsink' "$board_py" 2>/dev/null \
+       && grep -q 'create_km_dfd' "$board_py" 2>/dev/null \
        && grep -q 'create_fpga_rams' "$board_py" 2>/dev/null; then
-    info "OK  board already has VSIP + create_fpga_rams"
+    info "OK  board already has VSIP + KM DFD + create_fpga_rams"
     return 0
   fi
   if [[ -f "$board_py" && $FORCE -eq 1 ]]; then
@@ -323,7 +413,13 @@ install_board_with_vsip() {
       info "WARNING: patch 0003 (fpga_rams) failed — apply manually"
     fi
   fi
-  info "Board: VSIP+P3T1755+fpga_rams hooks present"
+
+  if grep -q 'create_km_dfd' "$board_py" 2>/dev/null; then
+    info "OK  board already has KM DFD hooks"
+  else
+    install_km_dfd_hooks_python || die "KM DFD board hook injection failed"
+  fi
+  info "Board: VSIP+KM-DFD+P3T1755+fpga_rams hooks present"
 }
 
 if [[ $DO_BUILD -eq 1 && $DO_MODELS -eq 1 ]]; then
@@ -352,7 +448,7 @@ if [[ $DO_BUILD -eq 1 && $DO_MODELS -eq 1 ]]; then
     # Board patch needs env so SIMICS_FPGA_ROOT is set
     install_board_with_vsip
     if [[ -f GNUmakefile || -f Makefile ]]; then
-      make ENVCHECK=disable vsip-memsrc vsip-memsink p3t1755 km-universal-board-comp 2>/dev/null \
+      make ENVCHECK=disable vsip-memsrc vsip-memsink km-dfd p3t1755 km-universal-board-comp 2>/dev/null \
         || make ENVCHECK=disable \
         || make
     else
@@ -379,7 +475,7 @@ fi
 
 info ""
 info "Done."
-info "  Models:  vsip_memsrc, vsip_memsink, p3t1755"
+info "  Models:  vsip_memsrc, vsip_memsink, km_dfd, p3t1755"
 info "  Scripts: $PROJECT/scripts/  (stage-artifact, run-*-smp, fetch-km-artifacts, km-ci/)"
 info "  Env:     source $PROJECT/set_simics_env_main.sh"
 info ""

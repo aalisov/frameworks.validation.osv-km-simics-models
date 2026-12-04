@@ -1,0 +1,168 @@
+#!/bin/bash
+#
+# KM dma-stress config generator (LWSOC2NOC / SOC2NOC fabric map).
+#
+# Guest aliases (osv-query -gv) must exist:
+#   sram@0, lwh2f-mem@18100000, h2f-mem@40010000, g0-dram, g1-dram
+#
+# Usage on target (or host staging):
+#   cd /path/to/outdir   # must contain dma-cfg.tmplt next to this script
+#   rm -f dma-stress_*.cfg
+#   ./pve-gen-dma-pattern
+#
+# Dry-run (print only):  DRY_RUN=1 ./pve-gen-dma-pattern
+#
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
+
+TMPLT="${SCRIPT_DIR}/dma-cfg.tmplt"
+if [[ ! -f "${TMPLT}" ]]; then
+	echo "ERROR: ${TMPLT} not found" >&2
+	exit 1
+fi
+
+generate_cfg()
+{
+	local gc_devices="$1"
+	local gc_channels=$2
+	local gc_src=$3
+	local gc_dst=$4
+	local gc_size=$5
+	local gc_offset_s=$6
+	local gc_offset_d=$7
+	local cfg_file
+	local dma_inst cur_channel cur_dev
+	local devices_slug
+
+	devices_slug=$(echo "${gc_devices}" | sed 's/ /-/g')
+	cfg_file="dma-stress_src-${gc_src}_dst-${gc_dst}_dev-${devices_slug}_channels-${gc_channels}_size-${gc_size}.cfg"
+
+	if [[ "${DRY_RUN:-0}" == "1" ]]; then
+		echo "DRY: ${cfg_file}  (src_off=$(printf '0x%x' "${gc_offset_s}") dst_off=$(printf '0x%x' "${gc_offset_d}") size=$(printf '0x%x' "${gc_size}"))"
+		return 0
+	fi
+
+	cp "${TMPLT}" "${cfg_file}"
+
+	dma_inst=0
+	for ((cur_channel = 0; cur_channel < gc_channels; cur_channel++)); do
+		# shellcheck disable=SC2086
+		for cur_dev in ${gc_devices}; do
+			sed -i "s/#DISABLE${dma_inst}//g" "${cfg_file}"
+			sed -i "s/SRC_ID/${gc_src}/g" "${cfg_file}"
+			sed -i "s/DST_ID/${gc_dst}/g" "${cfg_file}"
+			sed -i "s/OFFSET_S${dma_inst}/$(printf '0x%x' "${gc_offset_s}")/g" "${cfg_file}"
+			sed -i "s/OFFSET_D${dma_inst}/$(printf '0x%x' "${gc_offset_d}")/g" "${cfg_file}"
+			sed -i "s/DMASIZE/$(printf '0x%x' "${gc_size}")/g" "${cfg_file}"
+			sed -i "s/DMADEV${dma_inst}/dma${cur_dev}chan${cur_channel}/g" "${cfg_file}"
+			gc_offset_s=$((gc_offset_s + gc_size))
+			gc_offset_d=$((gc_offset_d + gc_size))
+			dma_inst=$((dma_inst + 1))
+		done
+	done
+	echo "wrote ${cfg_file}"
+}
+
+declare -A osv_targ_name
+declare -A osv_targ_size
+declare -A osv_offset_start
+declare -A osv_offset_mid
+
+# --- KM map (guest osv-query names) ---
+# OCRAM AXI 0x0 / 0x80000
+# lwh2f RAM  LWSOC2NOC 0x18100000 / 0x40000
+# h2f RAM    SOC2NOC   0x40010000 / 0x40000
+# g0/g1      SDRAM carve-outs (mem=968M + allocate_mem_targets -A)
+osv_targ_name["dram0"]="g0-dram"
+osv_targ_name["dram1"]="g1-dram"
+osv_targ_name["ocram"]="sram@0"
+osv_targ_name["lwh2f"]="lwh2f-mem@18100000"
+osv_targ_name["h2f"]="h2f-mem@40010000"
+
+osv_targ_size["dram0"]=$((0x26D0000))
+osv_targ_size["dram1"]=$((0x1130000))
+# Leave first page unused for OCRAM (offset_start=0x1000)
+osv_targ_size["ocram"]=$((0x80000 - 0x1000))
+osv_targ_size["lwh2f"]=$((0x40000))
+osv_targ_size["h2f"]=$((0x40000))
+
+osv_offset_start["dram0"]=0
+osv_offset_start["dram1"]=0
+osv_offset_start["ocram"]=$((0x1000))
+osv_offset_start["lwh2f"]=0
+osv_offset_start["h2f"]=0
+
+osv_offset_mid["ocram"]=$((0x40000))
+osv_offset_mid["lwh2f"]=$((0x20000))
+osv_offset_mid["h2f"]=$((0x20000))
+
+echo "KM pve-gen-dma-pattern — aliases:"
+for k in dram0 dram1 ocram lwh2f h2f; do
+	printf '  %-6s -> %-22s size=0x%x\n' \
+		"${k}" "${osv_targ_name[${k}]}" "${osv_targ_size[${k}]}"
+done
+echo
+
+for srcdev in "dram0" "ocram" "h2f" "lwh2f"; do
+	for dstdev in "dram0" "ocram" "h2f" "lwh2f"; do
+		if [[ "${dstdev}" == "${srcdev}" && "${srcdev}" == "dram0" ]]; then
+			echo "Redirecting dram0->dram0 to dram1"
+			dstdev="dram1"
+		fi
+
+		offset_s=${osv_offset_start[${srcdev}]}
+		if [[ "${srcdev}" == "${dstdev}" ]]; then
+			buffer_size=$((osv_targ_size[${srcdev}] / 2))
+			offset_d=${osv_offset_mid[${dstdev}]}
+		else
+			offset_d=${osv_offset_start[${dstdev}]}
+			if [[ ${osv_targ_size[${srcdev}]} -lt ${osv_targ_size[${dstdev}]} ]]; then
+				buffer_size=${osv_targ_size[${srcdev}]}
+			else
+				buffer_size=${osv_targ_size[${dstdev}]}
+			fi
+		fi
+
+		for devices in 0 1 "0 1"; do
+			if [[ "${devices}" == "0" || "${devices}" == "1" ]]; then
+				num_devs=1
+			else
+				num_devs=2
+			fi
+			for channels in 1 2 3 4; do
+				xfers=$((num_devs * channels))
+				xfer_size=$((((buffer_size / xfers) / 4096) * 4096))
+
+				# Always emit 4 KiB
+				generate_cfg "${devices}" "${channels}" \
+					"${osv_targ_name[${srcdev}]}" "${osv_targ_name[${dstdev}]}" \
+					4096 "${offset_s}" "${offset_d}"
+
+				if [[ ${xfer_size} -ge 32768 ]]; then
+					generate_cfg "${devices}" "${channels}" \
+						"${osv_targ_name[${srcdev}]}" "${osv_targ_name[${dstdev}]}" \
+						32768 "${offset_s}" "${offset_d}"
+					if [[ ${xfer_size} -gt 32768 ]]; then
+						generate_cfg "${devices}" "${channels}" \
+							"${osv_targ_name[${srcdev}]}" "${osv_targ_name[${dstdev}]}" \
+							"${xfer_size}" "${offset_s}" "${offset_d}"
+					fi
+				else
+					# Still emit the computed size when < 32 KiB (and != 4 KiB)
+					if [[ ${xfer_size} -gt 0 && ${xfer_size} -ne 4096 ]]; then
+						generate_cfg "${devices}" "${channels}" \
+							"${osv_targ_name[${srcdev}]}" "${osv_targ_name[${dstdev}]}" \
+							"${xfer_size}" "${offset_s}" "${offset_d}"
+					fi
+				fi
+			done
+		done
+	done
+done
+
+if [[ "${DRY_RUN:-0}" != "1" ]]; then
+	echo
+	echo "Done. Generated $(ls -1 dma-stress_*.cfg 2>/dev/null | wc -l) configs in ${SCRIPT_DIR}"
+fi

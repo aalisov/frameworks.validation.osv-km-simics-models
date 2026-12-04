@@ -1,0 +1,444 @@
+/*
+ * KM DFD Phase 1 functional PIO model.
+ *
+ * This exposes the software-visible H2F/LWH2F PIO banks from KM_DFD so Linux
+ * and U-Boot can read/write the expected addresses. It is intentionally
+ * functional rather than cycle-accurate: writes update latched state,
+ * timestamps, simple CTI/F2ATB counters, and a small synthetic capture FIFO.
+ */
+
+dml 1.4;
+
+device km_dfd;
+param classname = "km_dfd";
+param desc = "KM DFD PIO banks";
+param documentation =
+    "Functional model of the KM_DFD software-visible PIO registers on the "
+    + "H2F/LWH2F bridges. Phase 1 covers MMIO config/status only.";
+
+import "utility.dml";
+
+constant REG_DW = 4;
+constant PKT_COUNT = 8;
+constant AUX_COUNT = 4;
+constant CAP_DEPTH = 16;
+
+saved uint32 tick_counter;
+
+saved uint32 irq_out2_reg;
+saved uint32 irq_in2_reg;
+saved uint32 irq_out3_reg;
+saved uint32 irq_in3_reg;
+
+saved uint32 jtag_irq0_ack_reg;
+saved uint32 jtag_irq1_ack_reg;
+saved uint32 jtag_irq0_ts_reg;
+saved uint32 jtag_irq1_ts_reg;
+saved uint32 lwh2f_irq0_ts_reg;
+saved uint32 h2f_irq0_ts_reg;
+saved uint32 stm_hwevent_sel_reg;
+
+saved uint32 cti_trig_out_reg;
+saved uint32 cti_trig_out_ts_reg;
+saved uint32 cti_trig_in_ack_reg;
+saved uint32 cti_trig_out_irq_reg;
+saved uint32 cti_trig_in_irq_reg;
+saved uint32 cti_trig_out_ack_irq_reg;
+saved uint32 cti_out_ack_done_reg;
+saved uint32 cti_in_ack_done_reg;
+
+saved uint32 pkt_cnt_storage[PKT_COUNT];
+saved uint32 pkt_cnt_aux_storage[AUX_COUNT];
+saved uint32 pkt_in_cnt_storage[PKT_COUNT];
+saved uint32 pkt_in_cnt_aux_storage[AUX_COUNT];
+saved uint32 f2atb_pkt_cnt_clr_reg;
+saved uint32 f2atb_pkt_in_cnt_clr_reg;
+saved uint32 f2atb_fifo_flush_reg;
+
+saved uint32 f2atb_cap_ctrl_reg;
+saved uint32 f2atb_cap_pattern_reg;
+saved uint32 f2atb_cap_pop_reg;
+saved uint32 f2atb_cap_data_reg;
+saved uint32 f2atb_cap_status_reg;
+saved uint32 f2atb_cap_fifo[CAP_DEPTH];
+saved uint32 f2atb_cap_head;
+saved uint32 f2atb_cap_tail;
+saved uint32 f2atb_cap_len;
+saved uint32 f2atb_cap_overflow;
+
+method next_tick() -> (uint32) {
+    tick_counter++;
+    return tick_counter;
+}
+
+method popcount8(uint32 val) -> (uint32) {
+    local uint32 count = 0;
+    local int i;
+    for (i = 0; i < 8; i++) {
+        if (((val >> cast(i, uint32)) & 1) != 0)
+            count++;
+    }
+    return count;
+}
+
+method refresh_cap_view() {
+    if (f2atb_cap_len != 0)
+        f2atb_cap_data_reg = f2atb_cap_fifo[f2atb_cap_head];
+    else
+        f2atb_cap_data_reg = 0;
+
+    f2atb_cap_status_reg =
+        (f2atb_cap_overflow != 0 ? 1 << 31 : 0)
+        | ((f2atb_cap_len & 0xff) << 8)
+        | (f2atb_cap_len != 0 ? 1 : 0);
+}
+
+method clear_capture_fifo() {
+    local int i;
+    for (i = 0; i < CAP_DEPTH; i++)
+        f2atb_cap_fifo[i] = 0;
+    f2atb_cap_head = 0;
+    f2atb_cap_tail = 0;
+    f2atb_cap_len = 0;
+    f2atb_cap_overflow = 0;
+    refresh_cap_view();
+}
+
+method cap_push(uint32 val) {
+    if (f2atb_cap_len == CAP_DEPTH) {
+        f2atb_cap_overflow = 1;
+        f2atb_cap_head = (f2atb_cap_head + 1) % CAP_DEPTH;
+        f2atb_cap_len--;
+    }
+
+    f2atb_cap_fifo[f2atb_cap_tail] = val;
+    f2atb_cap_tail = (f2atb_cap_tail + 1) % CAP_DEPTH;
+    f2atb_cap_len++;
+    refresh_cap_view();
+}
+
+method cap_pop() {
+    if (f2atb_cap_len != 0) {
+        f2atb_cap_head = (f2atb_cap_head + 1) % CAP_DEPTH;
+        f2atb_cap_len--;
+    }
+    refresh_cap_view();
+}
+
+method log_trace(uint32 source_id, uint32 tag, uint32 detail) {
+    local uint32 ts = next_tick();
+    local uint32 packet = ((source_id & 0xf) << 28)
+        | ((tag & 0xf) << 24)
+        | (detail & 0x00fff000)
+        | (ts & 0x00000fff);
+    cap_push(packet);
+}
+
+method clear_counter_group(uint32 mask, bool pkt_in) {
+    local int i;
+    for (i = 0; i < PKT_COUNT; i++) {
+        if (((mask >> cast(i, uint32)) & 1) != 0) {
+            if (pkt_in)
+                pkt_in_cnt_storage[i] = 0;
+            else
+                pkt_cnt_storage[i] = 0;
+        }
+    }
+    for (i = 0; i < AUX_COUNT; i++) {
+        if (((mask >> cast(i + PKT_COUNT, uint32)) & 1) != 0) {
+            if (pkt_in)
+                pkt_in_cnt_aux_storage[i] = 0;
+            else
+                pkt_cnt_aux_storage[i] = 0;
+        }
+    }
+}
+
+method on_lwh2f_irq_write(uint32 val) {
+    irq_out2_reg = val & 1;
+    lwh2f_irq0_ts_reg = next_tick();
+    pkt_cnt_storage[2]++;
+    pkt_in_cnt_storage[2]++;
+    log_trace(2, 1, (val & 1) << 12);
+}
+
+method on_h2f_irq_write(uint32 val) {
+    irq_out3_reg = val & 1;
+    h2f_irq0_ts_reg = next_tick();
+    pkt_cnt_storage[3]++;
+    pkt_in_cnt_storage[3]++;
+    log_trace(3, 1, (val & 1) << 12);
+}
+
+method on_jtag_irq0_ack_write(uint32 val) {
+    jtag_irq0_ack_reg = val;
+    jtag_irq0_ts_reg = next_tick();
+    pkt_cnt_storage[0]++;
+    pkt_in_cnt_storage[0]++;
+    log_trace(0, 2, val & 0x00fff000);
+}
+
+method on_jtag_irq1_ack_write(uint32 val) {
+    jtag_irq1_ack_reg = val;
+    jtag_irq1_ts_reg = next_tick();
+    pkt_cnt_storage[1]++;
+    pkt_in_cnt_storage[1]++;
+    log_trace(1, 2, val & 0x00fff000);
+}
+
+method on_cti_trig_out_write(uint32 val) {
+    local uint32 new_val = val & 0xff;
+    local uint32 rising = (~cti_trig_out_reg) & new_val & 0xff;
+    local uint32 falling = cti_trig_out_reg & (~new_val) & 0xff;
+    local uint32 rise_count = popcount8(rising);
+    local uint32 fall_count = popcount8(falling);
+
+    cti_trig_out_reg = new_val;
+
+    if (rise_count != 0) {
+        cti_trig_out_irq_reg = cti_trig_out_irq_reg | rising;
+        cti_trig_out_ack_irq_reg = cti_trig_out_ack_irq_reg | rising;
+        cti_trig_out_ts_reg = next_tick();
+        pkt_cnt_storage[6] += rise_count;
+        pkt_in_cnt_storage[6] += rise_count;
+        pkt_cnt_aux_storage[0] += rise_count;
+        pkt_in_cnt_aux_storage[0] += rise_count;
+        cap_push((6 << 28) | ((rising & 0xff) << 16) | (cti_trig_out_ts_reg & 0xffff));
+    }
+
+    if (fall_count != 0) {
+        pkt_cnt_aux_storage[1] += fall_count;
+        pkt_in_cnt_aux_storage[1] += fall_count;
+        log_trace(6, 3, (falling & 0xff) << 16);
+    }
+}
+
+method on_cti_trig_in_ack_write(uint32 val) {
+    local uint32 new_val = val & 0xff;
+    local uint32 rising = (~cti_trig_in_ack_reg) & new_val & 0xff;
+    local uint32 rise_count = popcount8(rising);
+
+    cti_trig_in_ack_reg = new_val;
+    if (rise_count != 0) {
+        pkt_cnt_aux_storage[2] += rise_count;
+        pkt_in_cnt_aux_storage[2] += rise_count;
+        cti_trig_in_irq_reg = cti_trig_in_irq_reg & ~rising;
+        log_trace(6, 4, (rising & 0xff) << 16);
+    }
+}
+
+method on_cti_out_ack_done_write(uint32 val) {
+    local uint32 mask = val & 0xff;
+    cti_out_ack_done_reg = mask;
+    cti_trig_out_ack_irq_reg = cti_trig_out_ack_irq_reg & ~mask;
+    cti_trig_out_irq_reg = cti_trig_out_irq_reg & ~mask;
+}
+
+method on_cti_in_ack_done_write(uint32 val) {
+    local uint32 mask = val & 0xff;
+    cti_in_ack_done_reg = mask;
+    cti_trig_in_irq_reg = cti_trig_in_irq_reg & ~mask;
+    pkt_cnt_aux_storage[3] += popcount8(mask);
+    pkt_in_cnt_aux_storage[3] += popcount8(mask);
+}
+
+bank lwh2f is miss_pattern_bank {
+    param miss_pattern = 0;
+    param register_size = REG_DW;
+    param byte_order = "little-endian";
+
+    register irq_out2 @ 0x00 is (read, write) {
+        method write(uint64 val) { on_lwh2f_irq_write(cast(val, uint32)); }
+        method get() -> (uint64) { return irq_out2_reg; }
+    }
+    register irq_in2 @ 0x10 is (read, write) {
+        method write(uint64 val) { irq_in2_reg = cast(val, uint32) & 1; }
+        method get() -> (uint64) { return irq_in2_reg; }
+    }
+}
+
+bank h2f is miss_pattern_bank {
+    param miss_pattern = 0;
+    param register_size = REG_DW;
+    param byte_order = "little-endian";
+
+    register irq_out3 @ 0x20 is (read, write) {
+        method write(uint64 val) { on_h2f_irq_write(cast(val, uint32)); }
+        method get() -> (uint64) { return irq_out3_reg; }
+    }
+    register irq_in3 @ 0x30 is (read, write) {
+        method write(uint64 val) { irq_in3_reg = cast(val, uint32) & 1; }
+        method get() -> (uint64) { return irq_in3_reg; }
+    }
+    register jtag_irq0_ack @ 0x40 is (read, write) {
+        method write(uint64 val) { on_jtag_irq0_ack_write(cast(val, uint32)); }
+        method get() -> (uint64) { return jtag_irq0_ack_reg; }
+    }
+    register jtag_irq1_ack @ 0x50 is (read, write) {
+        method write(uint64 val) { on_jtag_irq1_ack_write(cast(val, uint32)); }
+        method get() -> (uint64) { return jtag_irq1_ack_reg; }
+    }
+    register jtag_irq0_ts @ 0x60 is (read) {
+        method get() -> (uint64) { return jtag_irq0_ts_reg; }
+    }
+    register jtag_irq1_ts @ 0x70 is (read) {
+        method get() -> (uint64) { return jtag_irq1_ts_reg; }
+    }
+    register lwh2f_irq0_ts @ 0x80 is (read) {
+        method get() -> (uint64) { return lwh2f_irq0_ts_reg; }
+    }
+    register h2f_irq0_ts @ 0x90 is (read) {
+        method get() -> (uint64) { return h2f_irq0_ts_reg; }
+    }
+    register stm_hwevent_sel @ 0xa0 is (read, write) {
+        method write(uint64 val) { stm_hwevent_sel_reg = cast(val, uint32); }
+        method get() -> (uint64) { return stm_hwevent_sel_reg; }
+    }
+    register cti_trig_out @ 0xb0 is (read, write) {
+        method write(uint64 val) { on_cti_trig_out_write(cast(val, uint32)); }
+        method get() -> (uint64) { return cti_trig_out_reg; }
+    }
+    register cti_trig_out_ts @ 0xc0 is (read) {
+        method get() -> (uint64) { return cti_trig_out_ts_reg; }
+    }
+    register cti_trig_in_ack @ 0xd0 is (read, write) {
+        method write(uint64 val) { on_cti_trig_in_ack_write(cast(val, uint32)); }
+        method get() -> (uint64) { return cti_trig_in_ack_reg; }
+    }
+    register cti_trig_out_irq @ 0xf0 is (read) {
+        method get() -> (uint64) { return cti_trig_out_irq_reg; }
+    }
+    register cti_trig_in_irq @ 0x100 is (read) {
+        method get() -> (uint64) { return cti_trig_in_irq_reg; }
+    }
+    register cti_trig_out_ack_irq @ 0x110 is (read) {
+        method get() -> (uint64) { return cti_trig_out_ack_irq_reg; }
+    }
+    register cti_out_ack_done @ 0x120 is (read, write) {
+        method write(uint64 val) { on_cti_out_ack_done_write(cast(val, uint32)); }
+        method get() -> (uint64) { return cti_out_ack_done_reg; }
+    }
+    register cti_in_ack_done @ 0x200 is (read, write) {
+        method write(uint64 val) { on_cti_in_ack_done_write(cast(val, uint32)); }
+        method get() -> (uint64) { return cti_in_ack_done_reg; }
+    }
+
+    register f2atb_pkt_cnt[i < PKT_COUNT] @ (0x130 + i * 0x10) is (read) {
+        method get() -> (uint64) { return pkt_cnt_storage[i]; }
+    }
+    register f2atb_pkt_cnt_clr @ 0x1b0 is (read, write) {
+        method write(uint64 val) {
+            f2atb_pkt_cnt_clr_reg = cast(val, uint32) & 0xfff;
+            clear_counter_group(f2atb_pkt_cnt_clr_reg, false);
+        }
+        method get() -> (uint64) { return f2atb_pkt_cnt_clr_reg; }
+    }
+    register f2atb_pkt_cnt_cti_out_pos @ 0x1c0 is (read) {
+        method get() -> (uint64) { return pkt_cnt_aux_storage[0]; }
+    }
+    register f2atb_pkt_cnt_cti_out_neg @ 0x1d0 is (read) {
+        method get() -> (uint64) { return pkt_cnt_aux_storage[1]; }
+    }
+    register f2atb_pkt_cnt_cti_in_pos @ 0x1e0 is (read) {
+        method get() -> (uint64) { return pkt_cnt_aux_storage[2]; }
+    }
+    register f2atb_pkt_cnt_cti_in_neg @ 0x1f0 is (read) {
+        method get() -> (uint64) { return pkt_cnt_aux_storage[3]; }
+    }
+
+    register f2atb_pkt_in_cnt[i < PKT_COUNT] @ (0x210 + i * 0x10) is (read) {
+        method get() -> (uint64) { return pkt_in_cnt_storage[i]; }
+    }
+    register f2atb_pkt_in_cnt_clr @ 0x290 is (read, write) {
+        method write(uint64 val) {
+            f2atb_pkt_in_cnt_clr_reg = cast(val, uint32) & 0xfff;
+            clear_counter_group(f2atb_pkt_in_cnt_clr_reg, true);
+        }
+        method get() -> (uint64) { return f2atb_pkt_in_cnt_clr_reg; }
+    }
+    register f2atb_pkt_in_cnt_cti_out_pos @ 0x2a0 is (read) {
+        method get() -> (uint64) { return pkt_in_cnt_aux_storage[0]; }
+    }
+    register f2atb_pkt_in_cnt_cti_out_neg @ 0x2b0 is (read) {
+        method get() -> (uint64) { return pkt_in_cnt_aux_storage[1]; }
+    }
+    register f2atb_pkt_in_cnt_cti_in_pos @ 0x2c0 is (read) {
+        method get() -> (uint64) { return pkt_in_cnt_aux_storage[2]; }
+    }
+    register f2atb_pkt_in_cnt_cti_in_neg @ 0x2d0 is (read) {
+        method get() -> (uint64) { return pkt_in_cnt_aux_storage[3]; }
+    }
+    register f2atb_fifo_flush @ 0x2e0 is (read, write) {
+        method write(uint64 val) {
+            f2atb_fifo_flush_reg = cast(val, uint32) & 1;
+            if ((f2atb_fifo_flush_reg & 1) != 0)
+                clear_capture_fifo();
+        }
+        method get() -> (uint64) { return f2atb_fifo_flush_reg; }
+    }
+    register f2atb_cap_data @ 0x2f0 is (read) {
+        method get() -> (uint64) { return f2atb_cap_data_reg; }
+    }
+    register f2atb_cap_status @ 0x300 is (read) {
+        method get() -> (uint64) { return f2atb_cap_status_reg; }
+    }
+    register f2atb_cap_ctrl @ 0x310 is (read, write) {
+        method write(uint64 val) { f2atb_cap_ctrl_reg = cast(val, uint32) & 0x3; }
+        method get() -> (uint64) { return f2atb_cap_ctrl_reg; }
+    }
+    register f2atb_cap_pattern @ 0x320 is (read, write) {
+        method write(uint64 val) { f2atb_cap_pattern_reg = cast(val, uint32); }
+        method get() -> (uint64) { return f2atb_cap_pattern_reg; }
+    }
+    register f2atb_cap_pop @ 0x330 is (read, write) {
+        method write(uint64 val) {
+            f2atb_cap_pop_reg = cast(val, uint32) & 1;
+            if ((f2atb_cap_pop_reg & 1) != 0)
+                cap_pop();
+        }
+        method get() -> (uint64) { return f2atb_cap_pop_reg; }
+    }
+}
+
+method init() {
+    local int i;
+
+    tick_counter = 0;
+    irq_out2_reg = 0;
+    irq_in2_reg = 0;
+    irq_out3_reg = 0;
+    irq_in3_reg = 0;
+    jtag_irq0_ack_reg = 0;
+    jtag_irq1_ack_reg = 0;
+    jtag_irq0_ts_reg = 0;
+    jtag_irq1_ts_reg = 0;
+    lwh2f_irq0_ts_reg = 0;
+    h2f_irq0_ts_reg = 0;
+    stm_hwevent_sel_reg = 0;
+    cti_trig_out_reg = 0;
+    cti_trig_out_ts_reg = 0;
+    cti_trig_in_ack_reg = 0;
+    cti_trig_out_irq_reg = 0;
+    cti_trig_in_irq_reg = 0;
+    cti_trig_out_ack_irq_reg = 0;
+    cti_out_ack_done_reg = 0;
+    cti_in_ack_done_reg = 0;
+    f2atb_pkt_cnt_clr_reg = 0;
+    f2atb_pkt_in_cnt_clr_reg = 0;
+    f2atb_fifo_flush_reg = 0;
+    f2atb_cap_ctrl_reg = 0;
+    f2atb_cap_pattern_reg = 0;
+    f2atb_cap_pop_reg = 0;
+    f2atb_cap_data_reg = 0;
+    f2atb_cap_status_reg = 0;
+
+    for (i = 0; i < PKT_COUNT; i++) {
+        pkt_cnt_storage[i] = 0;
+        pkt_in_cnt_storage[i] = 0;
+    }
+    for (i = 0; i < AUX_COUNT; i++) {
+        pkt_cnt_aux_storage[i] = 0;
+        pkt_in_cnt_aux_storage[i] = 0;
+    }
+    clear_capture_fifo();
+}

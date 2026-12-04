@@ -1,0 +1,71 @@
+--- a/km_universal_board_comp.py
++++ b/km_universal_board_comp.py
+@@ -188,6 +188,31 @@
+     ):
+         """Size of the lwh2f RAM."""
+ 
++    class create_km_dfd(
++        SimpleConfigAttribute(True, "b", simics.Sim_Attr_Optional)
++    ):
++        """Instantiate KM DFD PIO banks on H2F/LWH2F."""
++
++    class km_dfd_h2f_base(
++        SimpleConfigAttribute(0x40001000, "i", simics.Sim_Attr_Optional)
++    ):
++        """Base address for KM DFD H2F PIOs."""
++
++    class km_dfd_h2f_size(
++        SimpleConfigAttribute(0x1000, "i", simics.Sim_Attr_Optional)
++    ):
++        """Mapped size for KM DFD H2F PIOs."""
++
++    class km_dfd_lwh2f_base(
++        SimpleConfigAttribute(0x20001000, "i", simics.Sim_Attr_Optional)
++    ):
++        """Base address for KM DFD LWH2F PIOs."""
++
++    class km_dfd_lwh2f_size(
++        SimpleConfigAttribute(0x1000, "i", simics.Sim_Attr_Optional)
++    ):
++        """Mapped size for KM DFD LWH2F PIOs."""
++
+     ########################################################################
+     # Component methods
+     ######################################################################
+@@ -441,6 +461,19 @@
+                 ],
+             )
+ 
++        if self.create_km_dfd.val:
++            self.add_component(
++                "km_dfd_0",
++                "km_dfd_comp",
++                [
++                    ["h2f_base", self.km_dfd_h2f_base.val],
++                    ["h2f_size", self.km_dfd_h2f_size.val],
++                    ["lwh2f_base", self.km_dfd_lwh2f_base.val],
++                    ["lwh2f_size", self.km_dfd_lwh2f_size.val],
++                ],
++            )
++
+         # Minimal P3T1755-compatible temp sensor (I3C0)
+         self.add_component(
+             "p3t1755_0",
+@@ -736,6 +767,18 @@
+                     ctl_base=self._up.vsip_memsink_ctl_base.val,
+                     tgt_base=self._up.vsip_memsink_tgt_base.val,
+                 )
++
++            if self._up.create_km_dfd.val:
++                from simmod.km_dfd.board_hooks import wire_km_dfd
++
++                wire_km_dfd(
++                    self._up,
++                    h2f_base=self._up.km_dfd_h2f_base.val,
++                    h2f_size=self._up.km_dfd_h2f_size.val,
++                    lwh2f_base=self._up.km_dfd_lwh2f_base.val,
++                    lwh2f_size=self._up.km_dfd_lwh2f_size.val,
++                )
+ 
+             if self._up.create_fpga_rams.val:
+                 # Plain RAM behind the SOC2NOC / LWSOC2NOC windows. The stock model has several

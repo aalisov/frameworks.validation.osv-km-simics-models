@@ -34,8 +34,9 @@ fi
 _km_hps_is_main_tree() {
   # Accept Altera directory names for the mainline (km_hps_dsu_120) product:
   #   intel-fpga-main*, intel-fpga_main*, intel-fpga-ext_main* (newer installer name)
+  # Also ARC farm package: fpga_simics_test/main/<build>
   case "$1" in
-    *intel-fpga-main*|*intel-fpga_main*|*intel-fpga-ext_main*) return 0 ;;
+    *intel-fpga-main*|*intel-fpga_main*|*intel-fpga-ext_main*|*fpga_simics_test*) return 0 ;;
     *) return 1 ;;
   esac
 }

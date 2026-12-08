@@ -1,10 +1,10 @@
 /*
- * KM DFD Phase 1 functional PIO model.
+ * KM DFD Phase 1–2 functional PIO model.
  *
- * This exposes the software-visible H2F/LWH2F PIO banks from KM_DFD so Linux
- * and U-Boot can read/write the expected addresses. It is intentionally
- * functional rather than cycle-accurate: writes update latched state,
- * timestamps, simple CTI/F2ATB counters, and a small synthetic capture FIFO.
+ * Phase 1: software-visible H2F/LWH2F PIO banks (config/status MMIO).
+ * Phase 2: synthetic ATB observe path — doorbell/CTI fills f2atb_cap_* ring,
+ *          host console log of (source_id, tag, timestamp, packet), SW pops
+ *          via PIO. No product CoreSight / ETF / TPIU required.
  */
 
 dml 1.4;
@@ -14,7 +14,8 @@ param classname = "km_dfd";
 param desc = "KM DFD PIO banks";
 param documentation =
     "Functional model of the KM_DFD software-visible PIO registers on the "
-    + "H2F/LWH2F bridges. Phase 1 covers MMIO config/status only.";
+    + "H2F/LWH2F bridges. Phase 1: MMIO config/status. Phase 2: synthetic "
+    + "capture FIFO + host ATB log (no product CoreSight).";
 
 import "utility.dml";
 
@@ -66,6 +67,17 @@ saved uint32 f2atb_cap_tail;
 saved uint32 f2atb_cap_len;
 saved uint32 f2atb_cap_overflow;
 
+/* H2F @0x1340..0x13C0 — kit build/feature CSRs (KM_DFD design_vds.tcl) */
+saved uint32 f2atb_atid_reg;
+saved uint32 fpga_synth_date_reg;
+saved uint32 fpga_quartus_ver_reg;
+saved uint32 build_version_reg;
+saved uint32 fpga_synth_time_reg;
+saved uint32 hw_features0_reg;
+saved uint32 hw_features1_reg;
+saved uint32 hw_features2_reg;
+saved uint32 hw_features3_reg;
+
 method next_tick() -> (uint32) {
     tick_counter++;
     return tick_counter;
@@ -104,7 +116,14 @@ method clear_capture_fifo() {
     refresh_cap_view();
 }
 
+method capture_enabled() -> (bool) {
+    return (f2atb_cap_ctrl_reg & 1) != 0;
+}
+
 method cap_push(uint32 val) {
+    if (!capture_enabled())
+        return;
+
     if (f2atb_cap_len == CAP_DEPTH) {
         f2atb_cap_overflow = 1;
         f2atb_cap_head = (f2atb_cap_head + 1) % CAP_DEPTH;
@@ -125,12 +144,20 @@ method cap_pop() {
     refresh_cap_view();
 }
 
+/* Synthetic ATB stand-in: pack + host log + optional FIFO push.
+ * Packet layout: [31:28]=src [27:24]=tag [23:12]=detail [11:0]=ts
+ */
 method log_trace(uint32 source_id, uint32 tag, uint32 detail) {
     local uint32 ts = next_tick();
     local uint32 packet = ((source_id & 0xf) << 28)
         | ((tag & 0xf) << 24)
         | (detail & 0x00fff000)
         | (ts & 0x00000fff);
+
+    log info, 2:
+        "KM DFD synth ATB source_id=%u tag=%u ts=0x%x pkt=0x%08x",
+        source_id, tag, ts, packet;
+
     cap_push(packet);
 }
 
@@ -203,7 +230,8 @@ method on_cti_trig_out_write(uint32 val) {
         pkt_in_cnt_storage[6] += rise_count;
         pkt_cnt_aux_storage[0] += rise_count;
         pkt_in_cnt_aux_storage[0] += rise_count;
-        cap_push((6 << 28) | ((rising & 0xff) << 16) | (cti_trig_out_ts_reg & 0xffff));
+        /* tag 5 = CTI trig_out rising; detail carries rising mask */
+        log_trace(6, 5, (rising & 0xff) << 16);
     }
 
     if (fall_count != 0) {
@@ -398,6 +426,37 @@ bank h2f is miss_pattern_bank {
         }
         method get() -> (uint64) { return f2atb_cap_pop_reg; }
     }
+
+    /* ATID [6:0]; RTL reset 7'h21 */
+    register f2atb_atid @ 0x340 is (read, write) {
+        method write(uint64 val) { f2atb_atid_reg = cast(val, uint32) & 0x7f; }
+        method get() -> (uint64) { return f2atb_atid_reg; }
+    }
+    /* RO build stamps / kit features (baked from KM_DFD *.svh) */
+    register fpga_synth_date @ 0x350 is (read) {
+        method get() -> (uint64) { return fpga_synth_date_reg; }
+    }
+    register fpga_quartus_ver @ 0x360 is (read) {
+        method get() -> (uint64) { return fpga_quartus_ver_reg; }
+    }
+    register build_version @ 0x370 is (read) {
+        method get() -> (uint64) { return build_version_reg; }
+    }
+    register fpga_synth_time @ 0x380 is (read) {
+        method get() -> (uint64) { return fpga_synth_time_reg; }
+    }
+    register hw_features0 @ 0x390 is (read) {
+        method get() -> (uint64) { return hw_features0_reg; }
+    }
+    register hw_features1 @ 0x3a0 is (read) {
+        method get() -> (uint64) { return hw_features1_reg; }
+    }
+    register hw_features2 @ 0x3b0 is (read) {
+        method get() -> (uint64) { return hw_features2_reg; }
+    }
+    register hw_features3 @ 0x3c0 is (read) {
+        method get() -> (uint64) { return hw_features3_reg; }
+    }
 }
 
 method init() {
@@ -426,11 +485,23 @@ method init() {
     f2atb_pkt_cnt_clr_reg = 0;
     f2atb_pkt_in_cnt_clr_reg = 0;
     f2atb_fifo_flush_reg = 0;
-    f2atb_cap_ctrl_reg = 0;
+    /* bit0 = capture enable (default on for Phase 1 smoke compatibility) */
+    f2atb_cap_ctrl_reg = 1;
     f2atb_cap_pattern_reg = 0;
     f2atb_cap_pop_reg = 0;
     f2atb_cap_data_reg = 0;
     f2atb_cap_status_reg = 0;
+
+    /* Defaults match current KM_DFD kit bake (*.svh as of 2026-12-08). */
+    f2atb_atid_reg = 0x21;
+    fpga_synth_date_reg = 0x07ea0c08;   /* 2026-12-08 */
+    fpga_quartus_ver_reg = 0x1b100014;  /* Quartus 27.1.0 build 20 */
+    build_version_reg = 0x00020001;     /* kit major=2 minor=1 */
+    fpga_synth_time_reg = 0x0000aadb;   /* 10:43:27 */
+    hw_features0_reg = 0x00301ff9;
+    hw_features1_reg = 0x120c1410;
+    hw_features2_reg = 0x0af00120;
+    hw_features3_reg = 0x000000c8;
 
     for (i = 0; i < PKT_COUNT; i++) {
         pkt_cnt_storage[i] = 0;

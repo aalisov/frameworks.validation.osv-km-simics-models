@@ -1,6 +1,7 @@
 # KM DFD → Simics implementation plan
 
-**Status:** proposed  
+**Status:** Phase 1 done; Phase 2 guest exit criteria verified  
+
 **RTL kit:** `~/git/KM_DFD` (`km_dfd_top` / CoreSight fabric outside HPS)  
 **Simics home:** this repo (`frameworks.validation.osv-km-simics-models`)  
 **Pattern to copy:** `vsip-memsrc` / `vsip-memsink` (DML + `board_hooks` → `apu.bt_mem`)
@@ -96,15 +97,16 @@ Guest automation: `sample-dfd-regstress-km.cfg` + `dfd-pio.reglist` + `km-simics
 
 ---
 
-## Phase 2 — Observe without product CoreSight
+## Phase 2 — Observe without product CoreSight — **model + script ready**
 
-- [ ] `f2atb_cap_*` small ring filled on doorbell/CTI stim; SW pops via PIO.  
-- [ ] Console/file log of synthetic ATB records (`source_id`, timestamp).  
-- [ ] Host/guest helper: `km-hps-files/scripts/` or pve-hps `km-dfd-smoke` (devmem sequence).
+- [x] `f2atb_cap_*` small ring filled on doorbell/CTI stim; SW pops via PIO (`cap_ctrl` bit0 enable).  
+- [x] Console log of synthetic ATB records (`source_id`, tag, timestamp, pkt) via DML `log info, 2`.  
+- [x] Guest helper `km-dfd-smoke.sh` (km-dfd/guest, km-hps-files/guest-staging, km-pve-hps-content `r6`).
 
-### Exit criteria
+### Exit criteria — **verified** (`km-dfd-smoke.sh` on OSBV guest → `PASS`)
 
 Guest script proves capture/observe path with **no** HPS ETF/TPIU.
+Host ATB console lines need a Simics restart to pick up the rebuilt `km-dfd` module (`log info, 2`).
 
 ---
 
@@ -126,6 +128,7 @@ Track with Simics engineering (prior theme: SIMICSY-1498 / EBC):
 |------|--------|
 | DTBO `km-simics-dfd` | Done (km-pve-hps-content + fpga-sut dtbo) |
 | Supersmasher sample + reglist | Done (`sample-dfd-regstress-km.cfg`, `dfd-pio.reglist`) |
+| `km-dfd-smoke.sh` observe path | Done (package in km-pve-hps-content r6; scp staging OK earlier) |
 | Docs / applicability | Done (`KM-SIMICS-DFD.md`, `SIMICS_APPLICABILITY.md`) |
 | U-Boot `km-tests/dfd.scr` / image republish | Optional follow-up |
 

@@ -18,5 +18,17 @@ WRITE dfd_pkt_cnt_clr   kmdfd 0x1b0 0xfff
 WRITE dfd_pkt_in_cnt_clr kmdfd 0x290 0xfff
 READ  dfd_pkt_cnt_0     kmdfd 0x130 0x0
 READ  dfd_pkt_in_cnt_0  kmdfd 0x210 0x0
+
+# ATID sticky R/W (reset 0x21) + RO build/feature CSRs @0x350..0x3c0
+WRRD dfd_f2atb_atid     kmdfd 0x340 0x21
+READ dfd_fpga_synth_date  kmdfd 0x350 0x07ea0c08
+READ dfd_fpga_quartus_ver kmdfd 0x360 0x1b100014
+READ dfd_build_version    kmdfd 0x370 0x00020001
+READ dfd_fpga_synth_time  kmdfd 0x380 0x0000aadb
+READ dfd_hw_features0     kmdfd 0x390 0x00301ff9
+READ dfd_hw_features1     kmdfd 0x3a0 0x120c1410
+READ dfd_hw_features2     kmdfd 0x3b0 0x0af00120
+READ dfd_hw_features3     kmdfd 0x3c0 0x000000c8
+
 WRRD dfd_lwh2f_irq_out2 kmdfdlwh 0x00 0x1
 READ dfd_lwh2f_irq_in2  kmdfdlwh 0x10 0x0 0x0

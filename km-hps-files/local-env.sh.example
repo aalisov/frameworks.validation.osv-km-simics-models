@@ -15,3 +15,9 @@
 
 # Optional SDM HMOD firmware override:
 # export SDM_HMOD_FW="$SIMICS_FPGA_ROOT/platforms/agilex27-universal/binaries/sdm_hmod_fw/sdm_hmod_fw.hex"
+
+# ARC / hotel (fpga_simics_test/main/<BUILD>):
+# export SIMICS_FPGA_ROOT="/p/psg/swip/simics_models_1/fpga_simics_test/main/7448/linux64/simics"
+# export SIMICS_BASE="$SIMICS_FPGA_ROOT/simics-7.119.0"
+# See docs/ARC/KM-OSBV-Simics-ARC-Setup.md
+

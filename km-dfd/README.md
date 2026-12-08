@@ -1,6 +1,7 @@
 # KM DFD PIO banks
 
-Functional Simics model for the **KM_DFD** software-visible PIO registers.
+Functional Simics model for the **KM_DFD** software-visible PIO registers
+(Phase 1 config MMIO + Phase 2 synthetic ATB observe).
 
 ## Address map
 
@@ -11,7 +12,9 @@ Functional Simics model for the **KM_DFD** software-visible PIO registers.
 
 Offsets match `KM_DFD/design_vds.tcl` (H2F `0x1020`..`0x1330`, LWH2F `0x1000`/`0x1010`).
 
-Functional (not cycle-accurate): sticky R/W, timestamp latch, synthetic F2ATB counters/capture on doorbell/CTI writes. Board hooks **carve/overlay** fabric stubs on `bt_mem`/`phys_mem` (do not append).
+Functional (not cycle-accurate): sticky R/W, timestamp latch, synthetic F2ATB
+counters/capture on doorbell/CTI writes, host `log info` of ATB stand-in records.
+Board hooks **carve/overlay** fabric stubs on `bt_mem`/`phys_mem` (do not append).
 
 ## Board wiring
 
@@ -29,9 +32,10 @@ Or `./setup-into-simics-project.sh -p ~/km-hps --force`.
 
 ## Guest smoke
 
-Manual `devmem2` sequence and supersmasher regstress: **[docs/KM-SIMICS-DFD.md](../docs/KM-SIMICS-DFD.md)**.
+Phase 2 observe path + Phase 1 regstress: **[docs/KM-SIMICS-DFD.md](../docs/KM-SIMICS-DFD.md)**.
 
 ```bash
+/usr/local/pve-hps/bin/km-dfd-smoke.sh   # or guest/km-dfd-smoke.sh via scp
 osvloaddtoverlay km-simics-dfd
 supersmasher -c /usr/share/supersmasher/sample-dfd-regstress-km.cfg
 ```

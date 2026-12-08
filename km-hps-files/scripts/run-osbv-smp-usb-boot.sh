@@ -10,9 +10,9 @@ ART="${ARTIFACTS_DIR:-$ROOT/images/osbv}"
 [[ -d "$ART" ]] || { echo "ERROR: missing $ART" >&2; exit 1; }
 
 case "${SIMICS_BASE}" in
-  *intel-fpga-main*|*intel-fpga_main*) ;;
+  *intel-fpga-main*|*intel-fpga_main*|*fpga_simics_test*) ;;
   *)
-    echo "ERROR: run-osbv-smp-usb-boot.sh requires intel-fpga-main; got SIMICS_BASE=$SIMICS_BASE" >&2
+    echo "ERROR: run-osbv-smp-usb-boot.sh requires intel-fpga-main or fpga_simics_test; got SIMICS_BASE=$SIMICS_BASE" >&2
     exit 1
     ;;
 esac

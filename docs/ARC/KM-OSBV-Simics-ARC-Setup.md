@@ -2,7 +2,9 @@
 
 End-to-end guide to run KM OSBV Simics on the ARC / netbatch farm **without changing alisubun1**.
 
-Related Confluence dumps in this folder (`ARC CLI Cheat Sheet`, overlays, multi-ownership) cover general ARC. This page is the **KM OSBV + `fpga_simics_test/main`** path we use in practice.
+**Wiki entry points:** [HPS Simics OSbV validation environment](../HPS-Simics-OSbV-validation-environment.md) (ARC primary) · [Ubuntu host setup](../HPS-Simics-OSbV-Ubuntu-host-setup.md) (separate desktop doc).
+
+Related Confluence dumps in this folder (`ARC CLI Cheat Sheet`, overlays, multi-ownership) cover general ARC. This page is the **KM OSBV + `fpga_simics_test/main`** detailed path we use in practice.
 
 ## Layout (conventions)
 
@@ -13,7 +15,7 @@ Related Confluence dumps in this folder (`ARC CLI Cheat Sheet`, overlays, multi-
 | `$BUILD` | Simics main build number, e.g. `7448` |
 | `$RES` | `fpga_simics_test/main/$BUILD` |
 | `$PROJ` | `$WS/$BUILD` — Simics project (scripts, `images/`, modules) |
-| `$MODELS` | `$WS/osv-km-simics-models` — clone of this git repo |
+| `$MODELS` | `$WS/osv-km-simics-models` — unpacked models kit (from web tarball) |
 | Deploy root | `/p/psg/swip/simics_models_1/fpga_simics_test/main/<BUILD>/linux64/simics` (also via `/nfs/site/disks/simics_models_1/...`) |
 
 **Login jump** (password / ControlMaster): `pgc-int0002` (`10.127.20.33`).  
@@ -155,18 +157,36 @@ EOF
 
 ---
 
-## 3. Install OSBV models + patches from this git repo
+## 3. Install OSBV models + patches (web download)
 
-Clone or rsync **frameworks.validation.osv-km-simics-models** onto hotel:
+Fetch the models kit from the OSBV web share (same place as the OSBV image drop):
+
+```text
+http://alisubun1.sj.altera.com/osbv-yo/KM/<DATE|latest>/simics-models/
+  osv-km-simics-models.tar.gz
+  SHA256SUMS
+  MANIFEST.txt
+  fetch-simics-models.sh
+```
+
+Live: `latest` → `2026-12-08` (kit git `00ee76e`, ~169 KiB).
+
+### Download + unpack on ARC (hotel)
 
 ```bash
-MODELS="$WS/osv-km-simics-models"
-# From alisubun1 (ControlMaster up), example:
-#   rsync -a --delete ~/osbv_simics/frameworks.validation.osv-km-simics-models/ \
-#     alisov@10.127.20.33:$MODELS/
-#
-# Or on ARC if git/network allows:
-#   git clone <url> "$MODELS"
+export WS="${HOTEL}/km-simics"
+mkdir -p "$WS"
+curl -fsSL http://alisubun1.sj.altera.com/osbv-yo/KM/latest/simics-models/fetch-simics-models.sh \
+  | bash -s -- --from http://alisubun1.sj.altera.com/osbv-yo/KM --date latest --ws "$WS"
+# → $WS/osv-km-simics-models/
+export MODELS="$WS/osv-km-simics-models"
+```
+
+To match a specific OSBV date instead of `latest`:
+
+```bash
+curl -fsSL http://alisubun1.sj.altera.com/osbv-yo/KM/2026-12-08/simics-models/fetch-simics-models.sh \
+  | bash -s -- --from http://alisubun1.sj.altera.com/osbv-yo/KM --date 2026-12-08 --ws "$WS"
 ```
 
 Point the project at the ARC Simics tree via `local-env-main.sh` (survives across runs; recreate after `setup --force` if overwritten — helpers restore it):
@@ -227,80 +247,117 @@ Helper: `scripts/arc/install-extra-modules.sh`.
 
 ## 4. Run scripts for ARC (`arc_run-*.sh`)
 
-**Policy:** keep one shared `run-osbv-smp.sh` (and siblings) that works on both desktop `intel-fpga-main` and ARC `fpga_simics_test`. Add thin **`arc_run-*.sh`** wrappers that enter `arc shell --local` when `FPGA_SIMICS_ROOT` is unset.
+**Policy:** shared `run-*.sh` runners accept desktop `intel-fpga-main` **and** ARC `fpga_simics_test`. Thin **`arc_run-*.sh`** wrappers enter `arc shell --local` when `FPGA_SIMICS_ROOT` is unset (shared logic in `scripts/arc_run_lib.sh`).
 
-| Script | Role |
-|--------|------|
-| `scripts/run-osbv-smp.sh` | Real runner (source env, launch simics). Path check accepts `*fpga_simics_test*` |
-| `scripts/arc_run-osbv-smp.sh` | If outside ARC shell -> `arc shell --local $RES -- ...`; else -> `run-osbv-smp.sh` |
-| `local-env-main.sh` | Pins `SIMICS_BASE` / `SIMICS_FPGA_ROOT` for the farm package |
+| Wrapper | Inner runner |
+|---------|--------------|
+| `scripts/arc_run-osbv-smp.sh` | `run-osbv-smp.sh` |
+| `scripts/arc_run-osbv-smp-usb31-device.sh` | `run-osbv-smp-usb31-device.sh` |
+| `scripts/arc_run-osbv-smp-usb31-usbip.sh` | `run-osbv-smp-usb31-usbip.sh` |
+| `scripts/arc_run-osbv-smp-usb-boot.sh` | `run-osbv-smp-usb-boot.sh` |
 
-Example wrapper (also shipped as `km-hps-files/scripts/arc_run-osbv-smp.sh`):
+Also: `$PROJ/local-env-main.sh` pins farm `SIMICS_BASE` / `SIMICS_FPGA_ROOT`; `$WS/config.ini` may pin `SIMICS_VERSION` / `SIMICS_RESOURCE`.
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# Prefer config.ini / env; fallback example build
-BUILD="${SIMICS_VERSION:-${BUILD:-7448}}"
-RES="${SIMICS_RESOURCE:-fpga_simics_test/main/${BUILD}}"
-if [[ -z "${FPGA_SIMICS_ROOT:-}" ]]; then
-  exec arc shell --local "$RES" -- "$ROOT/scripts/arc_run-osbv-smp.sh" "$@"
-fi
-exec "$ROOT/scripts/run-osbv-smp.sh" "$@"
-```
+How wrappers pick `$RES` (in order): env → `$WS/config.ini` / `$PROJ/config.ini` → infer from `local-env-main.sh` paths → else error.
 
 Usage from `$PROJ`:
 
 ```bash
-cd "$PROJ"
+cd "$PROJ"   # e.g. $WS/7448
 ./scripts/arc_run-osbv-smp.sh
-# or already inside the resource:
-arc shell --local "$RES" -- ./scripts/run-osbv-smp.sh
+./scripts/arc_run-osbv-smp-usb31-device.sh create_hps_eth0_network=TRUE
+./scripts/arc_run-osbv-smp-usb31-usbip.sh
+./scripts/arc_run-osbv-smp-usb-boot.sh
+# already inside the resource shell:
+arc shell --local "$RES" -- ./scripts/run-osbv-smp-usb31-device.sh
 ```
 
-Add more wrappers the same way (`arc_run-emul-smp.sh`, ...) as needed; do not fork the body of the runners.
+**USBIP notes on ARC:** the guest/device-mode runners work with the farm Simics package the same way as desktop. Host attach still uses `scripts/host/km-usbip-attach.sh` on the compute host once the bridge listens; if the USBIP **bridge model** is missing from the Simics drop, see `docs/KM-SIMICS-USBIP.md` (`REQUIRE_USBIP_BRIDGE=0` is the default).
 
----
+`install-extra-modules.sh` re-copies all `arc_run*.sh` + `arc_run_lib.sh` into `$PROJ/scripts/` after `setup --force`.
 
 ## 5. Stage / update OSBV from the web share
 
-Published Yocto images: `http://alisubun1.sj.altera.com/osbv-yo/KM/`.
+Boot images live next to the models kit:
 
-On ARC, curl into `$HOME` often fails or fills home quota — set the cache on hotel:
+```text
+http://alisubun1.sj.altera.com/osbv-yo/KM/<DATE|latest>/osbv_sdmmc/
+```
+
+Live: `latest` → `2026-12-08` (same drop as `simics-models/`).
+
+On ARC, keep the download cache on hotel (not `$HOME`):
 
 ```bash
-export KM_ARTIFACT_CACHE="$WS/cache/KM"
-cd "$PROJ"
-source ./set_simics_env_main.sh   # optional; stage does not need Simics running
+export WS="${HOTEL}/km-simics"
+export BUILD="${BUILD:-$SIMICS_VERSION}"   # e.g. 7448
+export KM_ARTIFACT_CACHE="${KM_ARTIFACT_CACHE:-$WS/cache/KM}"
+```
 
+Preferred — helper (sets cache + calls `stage-artifact.sh`):
+
+```bash
+# optional overrides: KM_OSBV_FROM, KM_OSBV_DATE
+"$MODELS/km-hps-files/scripts/arc/stage-osbv.sh"
+# or after install, from the project:
+#   $PROJ/scripts/arc/stage-osbv.sh
+```
+
+Equivalent manual:
+
+```bash
+cd "$PROJ"   # e.g. $WS/7448
 ./scripts/stage-artifact.sh osbv \
   --from http://alisubun1.sj.altera.com/osbv-yo/KM \
   --date latest
-
+# pin: --date 2026-12-08
 ls -la images/osbv | head
 ```
 
-Pin a date instead of `latest` when you need reproducibility:
-
-```bash
-./scripts/stage-artifact.sh osbv \
-  --from http://alisubun1.sj.altera.com/osbv-yo/KM \
-  --date 2026-12-08
-```
-
-Helper: `scripts/arc/stage-osbv.sh`.
+Staging does **not** need `arc shell` or `set_simics_env_main.sh` — only network + write access under `$PROJ` / `$KM_ARTIFACT_CACHE`.
 
 Then boot:
 
 ```bash
+cd "$PROJ"
 ./scripts/arc_run-osbv-smp.sh
-# console: telnet 127.0.0.1 9123   (or HOST_SSH_PORT / TELNET_PORT overrides)
+# console: telnet 127.0.0.1 9123   (or TELNET_PORT / HOST_SSH_PORT overrides)
 ```
 
----
 
-## 6. Helper scripts in this repo
+## 6. U-Boot console gate (km-ci)
+
+Same gate as desktop `scripts/km-ci/run-gate.sh`: one Simics with `stop_at_uboot=TRUE` + eth, then `km_uboot_expect.py` drives FAT `km-tests/*.scr` and a Linux smoke via telnet.
+
+On ARC, `config.env` maps runners through `km_ci_runner` → `arc_run-osbv-smp.sh` when `KM_CI_USE_ARC=1` or the project looks like `fpga_simics_test`. Expect still uses `127.0.0.1:$KM_CI_GATE_TELNET` (default 9123), so run the gate on the **same host** where `arc shell --local` keeps Simics (typical interactive ARC session).
+
+```bash
+# one export per line (bash; login shell is often tcsh)
+export WS="${HOTEL}/km-simics"
+export BUILD=7448   # or your BUILD
+export KM_HPS="$WS/$BUILD"
+export KM_ARTIFACT_CACHE="${KM_ARTIFACT_CACHE:-$WS/cache/KM}"
+# ensure images staged (§5) and modules installed (§3)
+# Prefer project copy after install (does not need MODELS):
+"$KM_HPS/scripts/arc/run-uboot-gate.sh"
+# Or from kit tree — MODELS must be set first:
+#   export MODELS="$WS/osv-km-simics-models"
+#   "$MODELS/km-hps-files/scripts/arc/run-uboot-gate.sh"
+```
+
+Manual equivalent:
+
+```bash
+export KM_HPS="$WS/$BUILD"
+export KM_CI_USE_ARC=1
+cd "$KM_HPS"
+./scripts/km-ci/run-gate.sh
+# exit 0=PASS, 1=FAIL, 2=BLOCKED — logs under ${KM_CI_RESULTS:-…}/gate/
+```
+
+Long sims (`launch-long-sims.sh` / catalog `long-sims.list`) use the same `km_ci_runner` mapping (`arc_run-osbv-smp.sh`, `arc_run-osbv-smp-usb31-usbip.sh`, …). `stop-simics.sh` recognizes `arc_run-*` / `fpga_simics_test` cmdlines.
+
+## 7. Helper scripts in this repo
 
 Under `km-hps-files/scripts/arc/` (copied into `$PROJ/scripts/arc/` by setup):
 
@@ -308,43 +365,56 @@ Under `km-hps-files/scripts/arc/` (copied into `$PROJ/scripts/arc/` by setup):
 |--------|---------|
 | `select-simics-main.sh [BUILD\|latest]` | Resolve disk build + print `BUILD`/`RES`/`ROOT`; optionally `resource-new` |
 | `init-workspace.sh` | `--reinitialize` + deploy `agilex27-universal` into `$WS/$BUILD` |
+| `fetch-simics-models.sh` | Download/unpack models tarball from OSBV web share |
 | `install-extra-modules.sh` | `setup-into-simics-project.sh -c -f` under `arc shell` |
 | `stage-osbv.sh` | Stage with `KM_ARTIFACT_CACHE` on hotel |
 | `../arc_run-osbv-smp.sh` | ARC-aware launcher for OSBV SMP |
+| `../arc_run-osbv-smp-usb31-*.sh` / `arc_run-osbv-smp-usb-boot.sh` | USB device / USBIP / USB-boot wrappers |
+| `run-uboot-gate.sh` | km-ci U-Boot console gate via `arc_run-osbv-smp.sh` |
 
 Typical first-time sequence on ARC:
 
 ```bash
-export WS=$HOTEL/km-simics
+bash
+export PATH="/p/psg/ctools/arc/2019.1/bin:$PATH"
+export WS="${HOTEL}/km-simics"
+mkdir -p "$WS"
+# 3) fetch models kit from web (bootstrap)
+curl -fsSL http://alisubun1.sj.altera.com/osbv-yo/KM/latest/simics-models/fetch-simics-models.sh \
+  | bash -s -- --from http://alisubun1.sj.altera.com/osbv-yo/KM --date latest --ws "$WS"
+export MODELS="$WS/osv-km-simics-models"
 # 1-2) select + register + init
-eval "$($MODELS/km-hps-files/scripts/arc/select-simics-main.sh latest --export)"
-$MODELS/km-hps-files/scripts/arc/init-workspace.sh
-# 3) models
-$MODELS/km-hps-files/scripts/arc/install-extra-modules.sh
+eval "$("$MODELS/km-hps-files/scripts/arc/select-simics-main.sh" latest --export --register)"
+"$MODELS/km-hps-files/scripts/arc/init-workspace.sh"
+# install modules into project
+"$MODELS/km-hps-files/scripts/arc/install-extra-modules.sh"
 # 5) images
-$MODELS/km-hps-files/scripts/arc/stage-osbv.sh
+"$MODELS/km-hps-files/scripts/arc/stage-osbv.sh"
 # 4) run
 cd "$WS/$BUILD" && ./scripts/arc_run-osbv-smp.sh
+# gate (optional): ./scripts/arc/run-uboot-gate.sh
 ```
 
 ---
 
-## 7. Refresh checklist
+## 8. Refresh checklist
 
 | Goal | Commands |
 |------|----------|
 | Newer Simics main on disk | `select-simics-main.sh latest`, new `$PROJ`, `init-workspace.sh`, reinstall modules |
-| Model / board hook update | rsync/git pull `$MODELS`, then `install-extra-modules.sh` (re-write `local-env-main.sh` if wiped) |
+| Model / board hook update | `fetch-simics-models.sh --date latest` (or matching OSBV date), then `install-extra-modules.sh` |
 | Newer OSBV image | `stage-osbv.sh` / `stage-artifact.sh ... --date latest` |
 | Smoke without guest images | `arc shell --local $RES -- ./simics -batch-mode targets/km/agilex27-universal.simics -e 'run 1000000; quit'` |
+| U-Boot console gate | `arc/run-uboot-gate.sh` (or `KM_CI_USE_ARC=1 ./scripts/km-ci/run-gate.sh`) |
 
 ---
 
-## 8. Pitfalls
+## 9. Pitfalls
 
-1. **ARC DB tip != disk** — always list `$DEPLOY` and register the build you will use.
-2. **`setup --force` overwrites** project scripts and can drop `local-env-main.sh` — restore env + `arc_run-*.sh` after install.
-3. **Artifact cache** — use `KM_ARTIFACT_CACHE=$WS/cache/KM`, not `$HOME/...`.
-4. **Path checks** — runners must allow `*fpga_simics_test*` (shipped in current kit).
-5. **Do not modify alisubun1 Simics** for farm work; hotel + ARC resource only.
-6. **ControlMaster** must be started on alisubun1, not inside an existing ARC SSH.
+1. **tcsh / unset `$MODELS`** — start `bash`; one `export` per line; set `MODELS` after fetch or call `$PROJ/scripts/arc/...` (empty `$MODELS` → `/km-hps-files/...`).
+2. **ARC DB tip != disk** — always list `$DEPLOY` and register the build you will use.
+3. **`setup --force` overwrites** project scripts and can drop `local-env-main.sh` — restore env + `arc_run-*.sh` after install.
+4. **Artifact cache** — use `KM_ARTIFACT_CACHE=$WS/cache/KM`, not `$HOME/...`.
+5. **Path checks** — runners must allow `*fpga_simics_test*` (shipped in current kit).
+6. **Do not modify alisubun1 Simics** for farm work; hotel + ARC resource only.
+7. **ControlMaster** must be started on alisubun1, not inside an existing ARC SSH.

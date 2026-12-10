@@ -5,9 +5,6 @@ Standalone Simics 7 device models for Kinneloa Mesa (`agilex72-universal`) OSBV 
 **Interconnect / AXI modeling:** see [`docs/KM-SIMICS-AXI.md`](docs/KM-SIMICS-AXI.md)
 (memory-mapped NOC graph — not wire-level AXI4 channels).
 
-**ARC / netbatch setup (from scratch):** see [`docs/ARC/KM-OSBV-Simics-ARC-Setup.md`](docs/ARC/KM-OSBV-Simics-ARC-Setup.md)
-(`fpga_simics_test/main`, hotel `$HOTEL/km-simics`, `arc_run-osbv-smp.sh`).
-
 **DFD Phase 1 PIO:** see [`docs/KM-SIMICS-DFD.md`](docs/KM-SIMICS-DFD.md)
 (`km-dfd` @ `0x40001000` / `0x20001000`; guest `sample-dfd-regstress-km.cfg`).
 

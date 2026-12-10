@@ -149,6 +149,8 @@ start_one() {
   shift 4
   local pidfile="$BASE/${id}.pid"
   local ssh_port=$((4022 + 100 * inst))
+  local runner_base
+  runner_base="$(basename "$1")"
   mkdir -p "$BASE/$id"
   log "$id: starting instance=$inst telnet=$telnet → $*"
   (
@@ -160,8 +162,10 @@ start_one() {
     export GUEST_ETH_IP="${KM_CI_GUEST_ETH_IP}"
     export HOST_SSH_PORT="$ssh_port"
     export HOST_BIND_IP="${HOST_BIND_IP:-0.0.0.0}"
-    # shellcheck disable=SC1091
-    source ./set_simics_env_main.sh
+    if [[ "$runner_base" != arc_run-* ]]; then
+      # shellcheck disable=SC1091
+      source ./set_simics_env_main.sh
+    fi
     exec "$@"
   ) >"$logfile" 2>&1 &
   local pid=$!
@@ -290,9 +294,10 @@ restart_id() {
     mv -f "$logfile" "${logfile}.bak.$(date +%Y%m%d%H%M%S)" || true
   fi
 
+  script_path="$(km_ci_runner "$script")" || return 1
   # shellcheck disable=SC2086
   start_one "$id" "$inst" "$telnet" "$logfile" \
-    "./scripts/$script" $args
+    "$script_path" $args
 
   date +%s >"$WATCH_DIR/${id}.started"
   setup_guest_eth_bg "$id" "$telnet"

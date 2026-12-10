@@ -9,21 +9,6 @@ Functional PIO banks for KM_DFD config/observe MMIO. Module: `km-dfd/`.
 
 Relative offsets match `KM_DFD/design_vds.tcl` (`0x1020`…`0x1330` on H2F, `0x1000`/`0x1010` on LWH2F). Wiring overlays the existing H2F/LWH2F stub RAMs on `bt_mem` / `phys_mem` (Secure + `NS=1<<63`).
 
-## Build / feature CSRs (KM_DFD kit)
-
-H2F offsets relative to `0x40001000` (VDS `0x1340`…`0x13C0`):
-
-| Offset | Name | Access | Notes |
-|--------|------|--------|-------|
-| `0x340` | `f2atb_atid` | R/W | `[6:0]` ATID; reset `0x21` |
-| `0x350` | `fpga_synth_date` | RO | `{year,month,day}` |
-| `0x360` | `fpga_quartus_ver` | RO | `{major,minor,patch,build}` |
-| `0x370` | `build_version` | RO | kit `{major,minor}` |
-| `0x380` | `fpga_synth_time` | RO | `{h,m,s}` packed |
-| `0x390`…`0x3c0` | `hw_features0`…`3` | RO | kit interface bake |
-
-Simics defaults mirror current `~/git/KM_DFD/*.svh` bake.
-
 ## Phase 2 observe path
 
 Doorbell / JTAG ack / CTI writes push **synthetic ATB** records into `f2atb_cap_*` (depth 16). SW pops via `f2atb_cap_pop`; no HPS ETF/TPIU required.

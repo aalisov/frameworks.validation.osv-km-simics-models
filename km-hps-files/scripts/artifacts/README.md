@@ -5,10 +5,10 @@ Canonical Yocto tree copy: `frameworks.validation.osv-yocto` → `scripts/artifa
 
 ```
 bitbake → collect-km-artifacts → publish-km-artifacts (--dest local or NFS)
+                                      ↓                    + --with-simics-models
+                         osbv-yo/KM/YYYY-MM-DD/{emul,osbv_sdmmc,simics-models}/
                                       ↓
-                         osbv-yo/KM/YYYY-MM-DD/{emul,osbv_sdmmc}/
-                                      ↓
-         (Simics host) stage-artifact --from → run-*-smp
+         (Simics/ARC host) stage-artifact / fetch-simics-models → run-*-smp
 ```
 
 ## Build host
@@ -20,8 +20,20 @@ bitbake → collect-km-artifacts → publish-km-artifacts (--dest local or NFS)
 
 ./km-hps-files/scripts/artifacts/publish-km-artifacts.sh both \
   --dest /DISK1/nfs/webdata/osbv-yo/KM --latest \
-  --collect-root "$HOME/WORK/KM/yocto/build/collected-binaries"
+  --collect-root "$HOME/WORK/KM/yocto/build/collected-binaries" \
+  --with-simics-models \
+  --models-repo "$HOME/osbv_simics/frameworks.validation.osv-km-simics-models"
+
+# models kit only — different script name on purpose:
+./km-hps-files/scripts/artifacts/publish-simics-models.sh \
+  --dest /DISK1/nfs/webdata/osbv-yo/KM --latest
 ```
+
+`publish-km-artifacts.sh` = boot images. `publish-simics-models.sh` = models
+tarball. Under `sudo`, pass absolute `--models-repo` / `--repo` (`$HOME` becomes `/root`).
+
+`simics-models/` on the share contains `osv-km-simics-models.tar.gz` plus
+`fetch-simics-models.sh` for ARC hotel bootstrap (no rsync/git).
 
 Publish writes only to a **local or NFS-mounted** directory (no SSH/HTTP upload).
 Use `--latest` so HTTP clients can resolve `latest` (or stage with an explicit `--date`).

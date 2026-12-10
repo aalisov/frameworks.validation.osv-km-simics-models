@@ -13,7 +13,17 @@ DEPLOY="${FPGA_SIMICS_DEPLOY:-/p/psg/swip/simics_models_1/fpga_simics_test/main}
 ROOT="${ROOT:-$DEPLOY/${BUILD}/linux64/simics}"
 SIMICS_BASE="${SIMICS_BASE:-$(readlink -f "$ROOT/simics")}"
 
-[[ -d "$MODELS" ]] || { echo "ERROR: missing models tree $MODELS" >&2; exit 1; }
+if [[ ! -d "$MODELS" || ! -x "$MODELS/setup-into-simics-project.sh" ]]; then
+  fetch="$(cd "$(dirname "$0")" && pwd)/fetch-simics-models.sh"
+  if [[ -x "$fetch" ]]; then
+    echo "[install] MODELS missing; fetching from web share..."
+    "$fetch" --ws "$WS" --out "$MODELS"
+  else
+    echo "ERROR: missing models tree $MODELS" >&2
+    echo "       run scripts/arc/fetch-simics-models.sh first (or publish simics-models to the OSBV share)" >&2
+    exit 1
+  fi
+fi
 [[ -x "$MODELS/setup-into-simics-project.sh" ]] || {
   echo "ERROR: missing $MODELS/setup-into-simics-project.sh" >&2
   exit 1
@@ -65,12 +75,16 @@ else
   "$inner"
 fi
 
-# setup --force may overwrite scripts; restore ARC pins + ensure arc_run wrapper
+# setup --force may overwrite scripts; restore ARC pins + arc_run wrappers
 write_local_env
-if [[ -f "$MODELS/km-hps-files/scripts/arc_run-osbv-smp.sh" ]]; then
-  cp -f "$MODELS/km-hps-files/scripts/arc_run-osbv-smp.sh" "$PROJ/scripts/arc_run-osbv-smp.sh"
-  chmod +x "$PROJ/scripts/arc_run-osbv-smp.sh"
-fi
+shopt -s nullglob
+for f in "$MODELS/km-hps-files/scripts"/arc_run*.sh \
+         "$MODELS/km-hps-files/scripts"/arc_run_lib.sh; do
+  [[ -f "$f" ]] || continue
+  cp -f "$f" "$PROJ/scripts/$(basename "$f")"
+  chmod +x "$PROJ/scripts/$(basename "$f")"
+done
+shopt -u nullglob
 # Ensure project run script still accepts farm paths (kit should already)
 echo "[install] local-env-main.sh restored; modules under $PROJ/modules"
 ls -la "$PROJ/modules" | head

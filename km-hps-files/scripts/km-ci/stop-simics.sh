@@ -42,7 +42,7 @@ is_simics_target() {
     */simics\ *|*/simics|*/simics\t*|*" $KM_HPS/simics"*|*"$KM_HPS/simics "*)
       return 0
       ;;
-    *run-osbv-smp.sh*|*run-osbv-smp-usb*|*/bin/simics*|*/intel-fpga*/simics*)
+    *run-osbv-smp.sh*|*run-osbv-smp-usb*|*arc_run-osbv*|*arc_run-emul*|*/bin/simics*|*/intel-fpga*/simics*|*fpga_simics_test*)
       return 0
       ;;
   esac
@@ -103,7 +103,7 @@ while read -r pid; do
 done < <(
   ps -eo pid=,args= 2>/dev/null | while read -r pid args; do
     [[ -n "$pid" ]] || continue
-    if is_simics_target "$args" && [[ "$args" == *"$KM_HPS"* || "$args" == *run-osbv-smp* ]]; then
+    if is_simics_target "$args" && [[ "$args" == *"$KM_HPS"* || "$args" == *run-osbv-smp* || "$args" == *arc_run-osbv* || "$args" == *fpga_simics_test* ]]; then
       echo "$pid"
     fi
   done || true

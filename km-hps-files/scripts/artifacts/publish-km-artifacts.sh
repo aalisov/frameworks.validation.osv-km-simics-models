@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Publish curated collected-binaries into a local or NFS-mounted share tree.
+# Publish curated collected-binaries (OSBV/emul boot images) to the web share.
 #
-#   ./scripts/artifacts/publish-km-artifacts.sh both \
+# For the Simics *models* kit tarball, use the sibling script instead:
+#   ./publish-simics-models.sh --dest DIR [--latest]
+#
+#   ./publish-km-artifacts.sh both \
 #     --dest /DISK1/nfs/webdata/osbv-yo/KM --latest \
-#     --collect-root /home/alisov/WORK/KM/yocto/build/collected-binaries
+#     --collect-root /home/alisov/WORK/KM/yocto/build/collected-binaries \
+#     --with-simics-models   # optional: also runs publish-simics-models.sh
 #
 # Transport: local path or NFS mount only (no SSH/HTTP upload).
 set -euo pipefail
@@ -17,20 +21,24 @@ info() { echo "$*"; }
 usage() {
   cat <<EOF
 Usage: $0 {emul|osbv_sdmmc|osbv|both} --dest DIR [--date YYYY-MM-DD] [--latest]
-           [--collect-root DIR]
+           [--collect-root DIR] [--with-simics-models] [--models-repo DIR]
 
   First arg is required: emul | osbv_sdmmc | osbv | both
 
+  Boot images only. Models kit is publish-simics-models.sh (different script).
+
   --dest DIR         Writable local or NFS-mounted share root
-                     (e.g. /DISK1/nfs/webdata/osbv-yo/KM)
   --date YYYY-MM-DD  Drop date (default: today)
   --latest           Update \$DEST/latest -> \$DATE symlink
   --collect-root DIR Source collected-binaries root
-                     (default: \$YOCTO_BUILD/collected-binaries)
+  --with-simics-models
+                     After images, also run sibling publish-simics-models.sh
+  --models-repo DIR  Passed through to publish-simics-models.sh as --repo
 
 Example:
   $0 both --dest /DISK1/nfs/webdata/osbv-yo/KM --latest \\
-    --collect-root /home/alisov/WORK/KM/yocto/build/collected-binaries
+    --collect-root /home/alisov/WORK/KM/yocto/build/collected-binaries \\
+    --with-simics-models
 EOF
   exit 1
 }
@@ -39,6 +47,9 @@ FLAVOR="${1:-}"
 [[ -n "$FLAVOR" ]] || usage
 case "$FLAVOR" in
   -h|--help) usage ;;
+  simics-models)
+    die "use $(dirname "$0")/publish-simics-models.sh for the models kit (not this script)"
+    ;;
   --*)
     die "missing flavor before flags (got '$FLAVOR'). Use: $0 {emul|osbv_sdmmc|both} --dest DIR ..."
     ;;
@@ -50,6 +61,8 @@ DATE="$(date +%F)"
 LATEST=0
 COLLECT_ROOT="${COLLECT_ROOT:-}"
 YOCTO_BUILD="${YOCTO_BUILD:-$HOME/WORK/KM/yocto/build}"
+WITH_SIMICS_MODELS=0
+MODELS_REPO=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -59,6 +72,8 @@ while [[ $# -gt 0 ]]; do
     --collect-root|--collected-root|-collected-root)
       COLLECT_ROOT="${2:?}"; shift 2
       ;;
+    --with-simics-models) WITH_SIMICS_MODELS=1; shift ;;
+    --models-repo|--repo) MODELS_REPO="${2:?}"; shift 2 ;;
     -h|--help) usage ;;
     *) die "unknown arg: $1 (try --help)" ;;
   esac
@@ -88,7 +103,6 @@ publish_one() {
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     [[ -e "$src/$name" ]] || die "listed in collected-files.txt but missing: $src/$name"
-    # Prefer hardlink within same FS when possible for large WIC
     if ln "$src/$name" "$dst/$name" 2>/dev/null; then
       info "  + $name (hardlink)"
     else
@@ -97,7 +111,6 @@ publish_one() {
     fi
   done < "$src/collected-files.txt"
 
-  # Always ship inventory + checksums if present
   cp -aL "$src/collected-files.txt" "$dst/collected-files.txt"
   [[ -f "$src/SHA256SUMS" ]] && cp -aL "$src/SHA256SUMS" "$dst/SHA256SUMS"
 }
@@ -116,7 +129,7 @@ write_drop_manifest() {
     echo "framework_git: $git_rev"
     echo "collect_root: $COLLECT_ROOT"
     echo ""
-    for sub in emul osbv_sdmmc; do
+    for sub in emul osbv_sdmmc simics-models; do
       [[ -d "$drop/$sub" ]] || continue
       echo "[$sub]"
       if [[ -f "$drop/$sub/SHA256SUMS" ]]; then
@@ -140,10 +153,20 @@ case "$FLAVOR" in
     publish_one emul
     publish_one osbv_sdmmc
     ;;
-  *) die "flavor must be emul, osbv_sdmmc, or both" ;;
+  *) die "flavor must be emul, osbv_sdmmc, or both (models kit → publish-simics-models.sh)" ;;
 esac
 
 write_drop_manifest
+
+if [[ $WITH_SIMICS_MODELS -eq 1 ]]; then
+  pub_sm="$HERE/publish-simics-models.sh"
+  [[ -x "$pub_sm" ]] || die "missing $pub_sm"
+  args=(--dest "$DEST" --date "$DATE")
+  [[ -n "$MODELS_REPO" ]] && args+=(--repo "$MODELS_REPO")
+  # Don't pass --latest here; we handle it below once
+  "$pub_sm" "${args[@]}"
+  write_drop_manifest
+fi
 
 if [[ "$LATEST" -eq 1 ]]; then
   ln -sfn "$DATE" "$DEST/latest"

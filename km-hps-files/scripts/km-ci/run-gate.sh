@@ -12,8 +12,7 @@ source "$SCRIPT_DIR/config.env"
 
 EXPECT_PY="$SCRIPT_DIR/km_uboot_expect.py"
 SCR_DIR="$SCRIPT_DIR/uboot-scr"
-RUN_OSBV="$KM_HPS/scripts/run-osbv-smp.sh"
-[[ -x "$RUN_OSBV" ]] || { echo "ERROR: missing $RUN_OSBV" >&2; exit 1; }
+RUN_OSBV="$(km_ci_runner run-osbv-smp.sh)" || exit 1
 [[ -f "$EXPECT_PY" ]] || { echo "ERROR: missing $EXPECT_PY" >&2; exit 1; }
 
 PUBLISH_DATE="unknown"
@@ -54,14 +53,20 @@ export SIMICS_INSTANCE=0
 : >"$SIMICS_LOG"
 : >"$RESULT_DIR/gate.log"
 
-log "starting gate Simics (stop_at_uboot + eth) on telnet $KM_CI_GATE_TELNET"
+log "starting gate Simics (stop_at_uboot + eth) on telnet $KM_CI_GATE_TELNET via $RUN_OSBV"
 (
   cd "$KM_HPS"
-  # shellcheck disable=SC1091
-  source ./set_simics_env_main.sh
-  exec ./scripts/run-osbv-smp.sh \
-    create_hps_eth0_network=TRUE \
-    stop_at_uboot=TRUE
+  if [[ "$(basename "$RUN_OSBV")" == arc_run-* ]]; then
+    exec "$RUN_OSBV" \
+      create_hps_eth0_network=TRUE \
+      stop_at_uboot=TRUE
+  else
+    # shellcheck disable=SC1091
+    source ./set_simics_env_main.sh
+    exec "$RUN_OSBV" \
+      create_hps_eth0_network=TRUE \
+      stop_at_uboot=TRUE
+  fi
 ) >"$SIMICS_LOG" 2>&1 &
 GATE_PID=$!
 log "gate Simics PID=$GATE_PID"

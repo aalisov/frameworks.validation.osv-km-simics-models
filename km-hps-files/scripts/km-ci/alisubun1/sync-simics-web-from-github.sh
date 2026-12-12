@@ -12,8 +12,9 @@
 #        KM_SIMICS_WEB_GIT=git@github.com:altera-sandbox/frameworks.validation.osv-auto.km-simics-web.git
 #        KM_SIMICS_WEB_SSH_KEY=$HOME/.ssh/km-simics-web_ro
 #
-# Cron example (alisov):
-#   */5 * * * *  KM_CI_GITHUB_TOKEN=$(cat $HOME/.config/km-simics-web.token) \
+# Cron example (alisov) — create $HOME/var first or mkdir in the crontab line:
+#   */5 * * * *  mkdir -p $HOME/var && \
+#                KM_CI_GITHUB_TOKEN=$(cat $HOME/.config/km-simics-web.token) \
 #                $HOME/bin/sync-simics-web-from-github.sh >>$HOME/var/km-simics-web-sync.log 2>&1
 #
 # Env:

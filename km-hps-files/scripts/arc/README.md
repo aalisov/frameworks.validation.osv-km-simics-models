@@ -14,14 +14,16 @@ eval "$($MODELS/km-hps-files/scripts/arc/select-simics-main.sh latest --export -
 $MODELS/km-hps-files/scripts/arc/init-workspace.sh
 $MODELS/km-hps-files/scripts/arc/install-extra-modules.sh
 $MODELS/km-hps-files/scripts/arc/stage-osbv.sh
-cd "$WS/$BUILD" && ./scripts/arc_run-osbv-smp.sh
+cd "$WS/$BUILD"
+./scripts/host/make-km-usb-fat-images.sh
+./scripts/arc_run-osbv-smp.sh
+# U-Boot: ./scripts/arc_run-osbv-smp.sh create_hps_eth0_network=TRUE stop_at_uboot=TRUE
 ```
 
-USB / USBIP (after stage + install):
+USB gadget / USBIP (after stage + install). Skip `arc_run-osbv-smp-usb-boot.sh` on current published kit (WIC ≫ 128 MiB `usb3_disk`):
 
 ```bash
 cd "$WS/$BUILD"
 ./scripts/arc_run-osbv-smp-usb31-device.sh
 ./scripts/arc_run-osbv-smp-usb31-usbip.sh
-./scripts/arc_run-osbv-smp-usb-boot.sh
 ```

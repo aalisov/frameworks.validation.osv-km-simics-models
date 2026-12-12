@@ -139,18 +139,22 @@ Staged tree: `~/km-hps/images/osbv/` (WIC, SPL `.bin`, ITB, Image, DTB, …).
 ```bash
 cd ~/km-hps
 source ./set_simics_env_main.sh
+# USB mass-storage FAT (once; 128 MiB + 256 MiB) — needed for usb.scr / Linux sda
+./scripts/host/make-km-usb-fat-images.sh
 ./scripts/run-osbv-smp.sh
+# or stop in U-Boot (gate-style):
+# ./scripts/run-osbv-smp.sh create_hps_eth0_network=TRUE stop_at_uboot=TRUE
 # second terminal:
 telnet 127.0.0.1 9123
 ```
 
 | Runner | Purpose |
 | --- | --- |
-| `run-osbv-smp.sh` | OSBV WIC, SMP+SVE (default) |
+| `run-osbv-smp.sh` | **Default** OSBV WIC on SDMMC, SMP+SVE (Linux / U-Boot) |
 | `run-emul-smp.sh` | Emul initrd path |
 | `run-osbv-smp-usb31-device.sh` | USB3.1 gadget / device |
 | `run-osbv-smp-usb31-usbip.sh` | USBIP bridge path |
-| `run-osbv-smp-usb-boot.sh` | USB boot |
+| `run-osbv-smp-usb-boot.sh` | **Skip** on current kit — WIC does not fit 128 MiB `usb3_disk`; use `run-osbv-smp.sh` |
 
 Quit Simics before re-running a boot script (platform create is inside the board `.simics`).
 

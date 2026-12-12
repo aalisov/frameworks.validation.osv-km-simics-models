@@ -64,13 +64,20 @@ export KM_HPS="$WS/$BUILD"
 export PROJ="$KM_HPS"
 ```
 
-Use **one `export` per line**. Do **not** run `$MODELS/...` until the models kit is fetched (or the project already has `scripts/arc/`):
+Use **one `export` per line**. After USB FAT images exist, run the gate via **km-ci** (always installed into the project):
 
 ```bash
-# After fetch-simics-models (or if already unpacked):
+cd "$KM_HPS"
+export KM_CI_USE_ARC=1
+./scripts/km-ci/run-gate.sh
+```
+
+Optional wrappers (need a current kit / reinstall so `scripts/arc/` exists):
+
+```bash
 export MODELS="$WS/osv-km-simics-models"
-# Prefer the project copy once modules are installed:
-"$KM_HPS/scripts/arc/run-uboot-gate.sh"
+./scripts/arc/run-uboot-gate.sh
+# or: "$MODELS/km-hps-files/scripts/arc/run-uboot-gate.sh"
 ```
 
 If `$MODELS` is empty, bash expands to `/km-hps-files/...` and you get `No such file or directory`.
@@ -88,7 +95,7 @@ One models kit / `setup-into-simics-project.sh` installs **both** script familie
 
 km-ci uses the same catalog on both:
 
-- ARC: `scripts/arc/run-uboot-gate.sh` sets `KM_CI_USE_ARC=1` → `km_ci_runner` maps to `arc_run-*`
+- ARC: `KM_CI_USE_ARC=1 ./scripts/km-ci/run-gate.sh` (or `scripts/arc/run-uboot-gate.sh`) → `km_ci_runner` maps to `arc_run-*`
 - Desktop: `./scripts/km-ci/run-gate.sh` uses `run-osbv-smp.sh` (auto or `KM_CI_USE_ARC=0`)
 
 Shared runners accept `*intel-fpga-main*` **and** `*fpga_simics_test*`.
@@ -170,47 +177,52 @@ Staging needs network + write under `$PROJ` / `$KM_ARTIFACT_CACHE` only (no `arc
 
 ---
 
-## 5. Run OSBV on ARC
+## 5. Run OSBV on ARC (Linux / U-Boot)
+
+No km-ci. From `$PROJ` (e.g. `$WS/7448`) after stage + install:
 
 ```bash
-cd "$PROJ"   # e.g. $WS/7448
+cd "$PROJ"
+# once — host-mode USB sticks for SDMMC path (usb.scr / Linux sda)
+./scripts/host/make-km-usb-fat-images.sh
+
+# primary: SDMMC WIC → U-Boot / Linux (USB FAT disks attached)
 ./scripts/arc_run-osbv-smp.sh
-# second terminal / same host:
+./scripts/arc_run-osbv-smp.sh create_hps_eth0_network=TRUE stop_at_uboot=TRUE
+
+# USB3.1 gadget / device
+./scripts/arc_run-osbv-smp-usb31-device.sh create_hps_eth0_network=TRUE
+
+# USBIP bridge
+./scripts/arc_run-osbv-smp-usb31-usbip.sh
+
+# other terminal (same host):
 telnet 127.0.0.1 9123
 ```
 
-| Wrapper | Inner runner |
-| --- | --- |
-| `arc_run-osbv-smp.sh` | `run-osbv-smp.sh` |
-| `arc_run-osbv-smp-usb31-device.sh` | USB3.1 gadget / device |
-| `arc_run-osbv-smp-usb31-usbip.sh` | USBIP bridge path |
-| `arc_run-osbv-smp-usb-boot.sh` | USB boot |
+| Wrapper | Inner runner | Use |
+| --- | --- | --- |
+| `arc_run-osbv-smp.sh` | `run-osbv-smp.sh` | **Default** Linux / U-Boot (SDMMC). Loads `images/usb/km-usb-fat-*.img` (128 MiB / 256 MiB) |
+| `arc_run-osbv-smp-usb31-device.sh` | `run-osbv-smp-usb31-device.sh` | USB3.1 gadget / device |
+| `arc_run-osbv-smp-usb31-usbip.sh` | `run-osbv-smp-usb31-usbip.sh` | USBIP bridge |
+| `arc_run-osbv-smp-usb-boot.sh` | `run-osbv-smp-usb-boot.sh` | **Do not use** with current published board: puts the multi‑GB OSBV WIC on `usb3_disk` (128 MiB) → Simics `image.read … outside image`. Use `arc_run-osbv-smp.sh` instead |
 
-USBIP host attach and bridge caveats: [KM-SIMICS-USBIP.md](KM-SIMICS-USBIP.md).
+USBIP attach notes: [KM-SIMICS-USBIP.md](KM-SIMICS-USBIP.md).
 
 ---
 
-## 6. U-Boot console gate (km-ci)
+## 6. U-Boot console gate (km-ci) — optional CI only
 
-One Simics (`stop_at_uboot=TRUE` + eth) → FAT `km-tests/*.scr` + Linux smoke via telnet (`km_uboot_expect.py`).
-
-Run on the **same host** where `arc shell --local` keeps Simics (`127.0.0.1:9123`).
+**For interactive simulation, use §5 (`arc_run-osbv-smp.sh`) — not the gate.** The gate boots Simics, drives U-Boot/Linux via expect, then **stops** Simics. On hotel, web/GitHub publish defaults **off** (`KM_CI_PUBLISH_WEB=0`); set `=1` only when you want status push.
 
 ```bash
-export WS="${HOTEL}/km-simics"
-export BUILD=7448
-export KM_HPS="$WS/$BUILD"
-export KM_ARTIFACT_CACHE="${KM_ARTIFACT_CACHE:-$WS/cache/KM}"
-# Prefer project scripts after install:
-"$KM_HPS/scripts/arc/run-uboot-gate.sh"
-# Or from kit tree (requires MODELS set):
-# export MODELS="$WS/osv-km-simics-models"
-# "$MODELS/km-hps-files/scripts/arc/run-uboot-gate.sh"
+cd "$KM_HPS"   # …/km-simics/7448 — note leading ./ on scripts
+export KM_CI_USE_ARC=1
+# optional: export KM_CI_PUBLISH_WEB=0 KM_CI_MAIL_ENABLE=0
+./scripts/km-ci/run-gate.sh
 ```
 
-Exit: `0` = PASS, `1` = FAIL, `2` = BLOCKED. Logs under `$KM_HPS/test-results/<date>/gate/` (defaults from `km-ci/config.env`).
-
-Long sims (`launch-long-sims.sh` / `long-sims.list`) use the same `km_ci_runner` → `arc_run-*` mapping.
+Exit: `0` = PASS, `1` = FAIL, `2` = BLOCKED. Logs under `$KM_HPS/test-results/<date>/gate/`.
 
 ---
 
@@ -232,9 +244,10 @@ eval "$("$MODELS/km-hps-files/scripts/arc/select-simics-main.sh" latest --export
 "$MODELS/km-hps-files/scripts/arc/stage-osbv.sh"
 
 cd "$WS/$BUILD"
+./scripts/host/make-km-usb-fat-images.sh
 ./scripts/arc_run-osbv-smp.sh
-# gate (optional):
-# ./scripts/arc/run-uboot-gate.sh
+# U-Boot only: ./scripts/arc_run-osbv-smp.sh create_hps_eth0_network=TRUE stop_at_uboot=TRUE
+# Do not use arc_run-osbv-smp-usb-boot.sh on current published kit (WIC ≫ 128 MiB usb3_disk)
 ```
 
 ---
@@ -266,7 +279,7 @@ osbv-yo/KM/<DATE|latest>/{osbv_sdmmc,emul,simics-models}/
 | Newer Simics main on disk | `select-simics-main.sh latest`, new `$PROJ`, reinstall modules |
 | Model / board update | re-fetch `simics-models`, `install-extra-modules.sh` |
 | Newer OSBV image | `stage-osbv.sh` / `stage-artifact.sh ... --date latest` |
-| U-Boot gate | `$PROJ/scripts/arc/run-uboot-gate.sh` |
+| U-Boot gate | `KM_CI_USE_ARC=1 ./scripts/km-ci/run-gate.sh` |
 
 ---
 
@@ -286,14 +299,9 @@ osbv-yo/KM/<DATE|latest>/{osbv_sdmmc,emul,simics-models}/
 ## Quick reference
 
 ```bash
-# ARC — after project install
+# ARC — interactive sim (USB FAT already created; not the gate)
 cd "$WS/$BUILD"
 ./scripts/arc_run-osbv-smp.sh
+# other terminal:
 telnet 127.0.0.1 9123
-
-# Gate
-./scripts/arc/run-uboot-gate.sh
-
-# Stage
-./scripts/arc/stage-osbv.sh
 ```

@@ -75,7 +75,7 @@ else
   "$inner"
 fi
 
-# setup --force may overwrite scripts; restore ARC pins + arc_run wrappers
+# setup --force may overwrite scripts; restore ARC pins + arc_run wrappers + scripts/arc/
 write_local_env
 shopt -s nullglob
 for f in "$MODELS/km-hps-files/scripts"/arc_run*.sh \
@@ -84,7 +84,14 @@ for f in "$MODELS/km-hps-files/scripts"/arc_run*.sh \
   cp -f "$f" "$PROJ/scripts/$(basename "$f")"
   chmod +x "$PROJ/scripts/$(basename "$f")"
 done
+# Always sync helper tree (older kits / partial installs may omit scripts/arc/)
+if [[ -d "$MODELS/km-hps-files/scripts/arc" ]]; then
+  mkdir -p "$PROJ/scripts/arc"
+  cp -a "$MODELS/km-hps-files/scripts/arc/." "$PROJ/scripts/arc/"
+  find "$PROJ/scripts/arc" \( -name '*.sh' -o -name '*.py' \) -type f -exec chmod +x {} +
+fi
 shopt -u nullglob
 # Ensure project run script still accepts farm paths (kit should already)
 echo "[install] local-env-main.sh restored; modules under $PROJ/modules"
 ls -la "$PROJ/modules" | head
+ls -la "$PROJ/scripts/arc" 2>/dev/null | head || true

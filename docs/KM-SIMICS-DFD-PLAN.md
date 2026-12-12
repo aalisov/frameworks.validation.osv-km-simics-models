@@ -120,6 +120,8 @@ Track with Simics engineering (prior theme: SIMICSY-1498 / EBC):
 
 **Does not block Phase 1–2.**
 
+KM-side EBC **software** (communicator / driver) starts as **`osv-ebc/`** in `frameworks.validation.image-keystone.fpga-sut-hps` (same pattern as `osv-i3cdev`); split to its own git later if needed — see [KM-EBC-DRIVER-SCOPE.md](./KM-EBC-DRIVER-SCOPE.md). Do not productize `~/EBC_DFD` Siemens Zynq sources.
+
 ---
 
 ## Phase 4 — Software / OSbV content

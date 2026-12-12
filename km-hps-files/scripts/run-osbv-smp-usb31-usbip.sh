@@ -27,7 +27,7 @@ esac
 export USBIP_TCP_PORT="${USBIP_TCP_PORT:-3240}"
 export REQUIRE_USBIP_BRIDGE="${REQUIRE_USBIP_BRIDGE:-0}"
 # 7350: early NOC→xDCI makes Linux xhci-hcd hang (telnet up, no output).
-# Default: leave NOC on xHCI for boot; set KM_USB31_NOC_RETARGET=1 for UDC.
+# Default 0 = boot with NOC on xHCI; boot script auto-retargets after login:.
 export KM_USB31_NOC_RETARGET="${KM_USB31_NOC_RETARGET:-0}"
 
 extra=()

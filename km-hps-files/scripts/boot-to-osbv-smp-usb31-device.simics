@@ -194,6 +194,12 @@ if $stop_at_uboot {
 
     echo "Issuing: run boot_mmc (SDMMC Linux; USB31 device mode)"
     $con.input "run boot_mmc\r"
-    echo "=== boot_mmc queued — load km-usb31-gadget in guest ==="
+    echo "=== boot_mmc queued — after login: auto NOC→xDCI ==="
+
+    script-branch {
+        bp.console_string.wait-for $con "login:"
+        echo "Linux login seen — auto USB31 NOC retarget -> xDCI"
+        @km_usb31_noc_retarget()
+    }
     run
 }

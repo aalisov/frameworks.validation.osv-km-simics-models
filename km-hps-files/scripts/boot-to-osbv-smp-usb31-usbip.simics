@@ -198,6 +198,14 @@ if $stop_at_uboot {
 
     echo "Issuing: run boot_mmc (SDMMC Linux; USB31 device + USBIP)"
     $con.input "run boot_mmc\r"
-    echo "=== boot_mmc queued — guest: overlay + gadget setup ==="
+    echo "=== boot_mmc queued — after login: auto NOC→xDCI, then guest-eth ==="
+
+    # 7350: NOC was left on xHCI for boot. After login, retarget to xDCI
+    # automatically (no human / Simics CLI). guest-eth expect also waits on login.
+    script-branch {
+        bp.console_string.wait-for $con "login:"
+        echo "Linux login seen — auto USB31 NOC retarget -> xDCI"
+        @km_usb31_noc_retarget()
+    }
     run
 }

@@ -113,13 +113,6 @@ def km_usb31_usbip_bridge():
     print("USBIP-bridge: Variant S setup (TCP port %d)" % port)
     print("USBIP-bridge: guest stays on UDC/configfs only — no usbip bind in guest")
 
-    # Real-time helps host-side USBIP / TCP timeouts track wall clock.
-    try:
-        simics.SIM_run_command("enable-real-time-mode")
-        print("USBIP-bridge: enable-real-time-mode OK")
-    except Exception as exc:  # pylint: disable=broad-except
-        print("USBIP-bridge: enable-real-time-mode skipped: %s" % exc)
-
     cls_name, _cls = _find_bridge_class()
     if cls_name is None:
         msg = (
@@ -133,7 +126,17 @@ def km_usb31_usbip_bridge():
         print(msg)
         if require:
             raise RuntimeError("REQUIRE_USBIP_BRIDGE=1 but bridge model missing")
+        # Do NOT enable real-time when there is no bridge — on 7350 it can
+        # stall guest time during xHCI probe against xDCI (telnet looks frozen).
         return False
+
+    # Real-time helps host-side USBIP / TCP timeouts track wall clock.
+    # Only useful once a bridge model exists.
+    try:
+        simics.SIM_run_command("enable-real-time-mode")
+        print("USBIP-bridge: enable-real-time-mode OK")
+    except Exception as exc:  # pylint: disable=broad-except
+        print("USBIP-bridge: enable-real-time-mode skipped: %s" % exc)
 
     print("USBIP-bridge: using class %s" % cls_name)
     try:

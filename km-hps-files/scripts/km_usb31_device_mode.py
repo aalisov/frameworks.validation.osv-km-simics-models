@@ -7,7 +7,11 @@
 #
 # Invoked from boot-to-osbv-smp-usb31-device.simics after board create.
 # Guest still needs: osvloaddtoverlay km-usb31-gadget (+ rebind or reboot)
+#
+# Env:
+#   KM_USB31_NOC_RETARGET=0  leave NOC on xHCI during boot (avoids 7350 xhci hang)
 
+import os
 import simics
 
 
@@ -48,6 +52,21 @@ def km_usb31_device_mode():
     print("USB31-device: usb31.host_mode = %s" % usb31.host_mode)
 
     # KM HSP uses NOC-managed CSRs (regs_size=0) — retarget NOC to xDCI.
+    # On intel-fpga-main.7350, early NOC→xDCI can leave Linux xhci-hcd stuck
+    # (telnet connected but silent). Defer with KM_USB31_NOC_RETARGET=0 and
+    # retarget after login / gadget overlay when needed.
+    noc_retarget = os.environ.get("KM_USB31_NOC_RETARGET", "1").lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+    if not noc_retarget:
+        print(
+            "USB31-device: KM_USB31_NOC_RETARGET=0 — leave NOC on xHCI for boot; "
+            "retarget manually after login for UDC"
+        )
+        return True
     try:
         noc_targets = simics.SIM_get_object(
             "system.board.fpga.hps.hsp.noc.noc_targets"

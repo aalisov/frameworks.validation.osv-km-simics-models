@@ -149,8 +149,6 @@ start_one() {
   shift 4
   local pidfile="$BASE/${id}.pid"
   local ssh_port=$((4022 + 100 * inst))
-  local runner_base
-  runner_base="$(basename "$1")"
   mkdir -p "$BASE/$id"
   log "$id: starting instance=$inst telnet=$telnet → $*"
   (
@@ -162,14 +160,14 @@ start_one() {
     export GUEST_ETH_IP="${KM_CI_GUEST_ETH_IP}"
     export HOST_SSH_PORT="$ssh_port"
     export HOST_BIND_IP="${HOST_BIND_IP:-0.0.0.0}"
-    if [[ "$runner_base" != arc_run-* ]]; then
-      # shellcheck disable=SC1091
-      source ./set_simics_env_main.sh
-    fi
-    exec "$@"
+    # shellcheck disable=SC1091
+    source ./set_simics_env_main.sh
+    # New session so Ctrl-C on the watcher does not kill Simics
+    exec setsid "$@"
   ) >"$logfile" 2>&1 &
   local pid=$!
   echo "$pid" >"$pidfile"
+  disown "$pid" 2>/dev/null || true
   log "$id: PID=$pid log=$logfile"
   # merge into pids file
   if [[ -f "$KM_CI_LONG_PIDS" ]] && grep -q "^${id}_PID=" "$KM_CI_LONG_PIDS" 2>/dev/null; then
@@ -294,10 +292,9 @@ restart_id() {
     mv -f "$logfile" "${logfile}.bak.$(date +%Y%m%d%H%M%S)" || true
   fi
 
-  script_path="$(km_ci_runner "$script")" || return 1
   # shellcheck disable=SC2086
   start_one "$id" "$inst" "$telnet" "$logfile" \
-    "$script_path" $args
+    "./scripts/$script" $args
 
   date +%s >"$WATCH_DIR/${id}.started"
   setup_guest_eth_bg "$id" "$telnet"

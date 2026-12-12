@@ -124,6 +124,10 @@ $sd_image_filename0 = $sd_image
 
 run-command-file (sim->project + "/targets/km/agilex27-universal-fixed.simics")
 
+# CI: auto-continue if "Device in Reset" critical would drop to simics>
+@import os
+@exec(open(os.environ.get("SIMICS_PROJECT", conf.sim.project) + "/scripts/km_continue_on_device_in_reset.py").read())
+
 echo "Configure USB31 device mode (disconnect MSC, host_mode=FALSE, NOC->xDCI)"
 @import os
 @exec(open(os.environ.get("SIMICS_PROJECT", conf.sim.project) + "/scripts/km_usb31_device_mode.py").read())

@@ -99,28 +99,26 @@ start_one() {
   shift 4
   local pidfile="$BASE/${id}.pid"
   local ssh_port=$((4022 + 100 * inst))
-  local runner_base
-  runner_base="$(basename "$1")"
   mkdir -p "$BASE/$id"
   echo "[long] starting $id instance=$inst telnet=$telnet ssh=$ssh_port → $*" >&2
   (
     # Drop agent flock FD if inherited from run-once (else Simics holds agent.lock forever)
     exec 9>&- 2>/dev/null || true
+    exec 8>&- 2>/dev/null || true
     cd "$KM_HPS"
     export SIMICS_INSTANCE="$inst"
     export TELNET_PORT="$telnet"
     export GUEST_ETH_IP="${KM_CI_GUEST_ETH_IP}"
     export HOST_SSH_PORT="$ssh_port"
     export HOST_BIND_IP="${HOST_BIND_IP:-0.0.0.0}"
-    # arc_run-* enters the resource itself; desktop runners need local env
-    if [[ "$runner_base" != arc_run-* ]]; then
-      # shellcheck disable=SC1091
-      source ./set_simics_env_main.sh
-    fi
-    exec "$@"
+    # shellcheck disable=SC1091
+    source ./set_simics_env_main.sh
+    # New session: Ctrl-C on launch-long-sims / guest-eth wait must NOT kill Simics
+    exec setsid "$@"
   ) >"$logfile" 2>&1 &
   local pid=$!
   echo "$pid" >"$pidfile"
+  disown "$pid" 2>/dev/null || true
   echo "[long] $id PID=$pid log=$logfile" >&2
   echo "${id}_PID=$pid" >>"$KM_CI_LONG_PIDS"
 }
@@ -140,18 +138,17 @@ for row in "${SELECTED[@]}"; do
   id="$1" inst="$2" telnet="$3" guest_eth="$4" script="$5"
   shift 5
   args=("$@")
-  script_path="$(km_ci_runner "$script")" || exit 1
-  script="$(basename "$script_path")"
   ID_TELNET["$id"]="$telnet"
   ID_GUEST_ETH["$id"]="$guest_eth"
   ID_INSTANCE["$id"]="$inst"
   ID_SCRIPT["$id"]="$script"
-  if [[ ! -x "$script_path" && ! -f "$script_path" ]]; then
-    echo "[long] WARN: missing runner $script_path — skip $id" >&2
+  runner="$KM_HPS/scripts/$script"
+  if [[ ! -x "$runner" ]]; then
+    echo "[long] WARN: missing executable $runner — skip $id" >&2
     continue
   fi
   start_one "$id" "$inst" "$telnet" "$BASE/$id/simics.log" \
-    "$script_path" "${args[@]}"
+    "./scripts/$script" "${args[@]}"
 done
 
 setup_guest_eth() {

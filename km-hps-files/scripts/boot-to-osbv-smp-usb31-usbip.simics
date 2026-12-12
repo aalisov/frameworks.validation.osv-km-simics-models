@@ -156,8 +156,13 @@ $hps.apu.phys_mem.load-file $ssbl_image 0x82000000
 $hps.apu.phys_mem.load-file $dtb_image 0x88000000
 if not defined stop_at_uboot { $stop_at_uboot = FALSE }
 
+# Do NOT send \r on "Hit any key…" — ENTER selects QSPI from bootmenu.
+# Space stops countdown; "0\r" picks Exit → prompt.
 script-branch {
-    bp.console_string.wait-then-write $con "Hit any key to stop autoboot" "\r"
+    bp.console_string.wait-then-write $con "Hit any key to stop autoboot" " "
+}
+script-branch {
+    bp.console_string.wait-then-write $con "Exit" "0\r"
 }
 script-branch {
     bp.console_string.wait-for $con "SOCFPGA_KM # "
@@ -166,29 +171,29 @@ script-branch {
 run
 
 if $stop_at_uboot {
-    echo "stop_at_uboot=TRUE — at U-Boot (no booti). Script ends here."
-    echo "  simics> run"
+    echo "Deassert KM OSPI combophy / HPS I2C; Cluster PPU ON (stop_at_uboot prep)"
+    @import os
+    @exec(open(os.environ.get("SIMICS_PROJECT", conf.sim.project) + "/scripts/km_ospi_combophy_deassert.py").read())
+    @exec(open(os.environ.get("SIMICS_PROJECT", conf.sim.project) + "/scripts/km_hps_i2c_deassert.py").read())
+    $hps.apu.phys_mem.write address = 0x08030000 value = 0x8 size = 4
+    echo "stop_at_uboot=TRUE — at U-Boot; resuming so UART telnet works."
     echo "  telnet 127.0.0.1 %d   → SOCFPGA_KM #" % $console_telnet_port
     echo "NOTE: usb31 is in device mode here; for USB host use run-osbv-smp.sh."
+    run
 } else {
-    $hps.apu.phys_mem.load-file $kernel_image 0x82000000
+    # Prefer `run boot_mmc` — host-side `booti 0x82000000 - 0x88000000` is fragile
+    # on this UART (drops digits → booti 0x82000 → Synchronous Abort).
     echo "Deassert KM OSPI combophy hard/soft reset"
     @import os
     @exec(open(os.environ.get("SIMICS_PROJECT", conf.sim.project) + "/scripts/km_ospi_combophy_deassert.py").read())
+    echo "Deassert KM HPS I2C (avoid Device-in-Reset critical on Linux probe)"
+    @exec(open(os.environ.get("SIMICS_PROJECT", conf.sim.project) + "/scripts/km_hps_i2c_deassert.py").read())
 
     echo "Cluster PPU ON @ 0x08030000"
     $hps.apu.phys_mem.write address = 0x08030000 value = 0x8 size = 4
 
-    echo "Injecting bootargs + booti: %s" % $bootargs
-    $con.input ("setenv bootargs " + $bootargs + "\r")
-    script-branch {
-        bp.console_string.wait-for $con "SOCFPGA_KM # "
-        $con.input "printenv bootargs\r"
-    }
-    script-branch {
-        bp.console_string.wait-for $con "SOCFPGA_KM # "
-        $con.input "booti 0x82000000 - 0x88000000\r"
-        echo "=== booti — USB31 device + USBIP Variant S; guest: overlay + gadget setup ==="
-    }
+    echo "Issuing: run boot_mmc (SDMMC Linux; USB31 device + USBIP)"
+    $con.input "run boot_mmc\r"
+    echo "=== boot_mmc queued — guest: overlay + gadget setup ==="
     run
 }
